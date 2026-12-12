@@ -63,9 +63,9 @@ export function projectEntity(
   const curveOffset = drawn.nearOffsetX + (drawn.farOffsetX - drawn.nearOffsetX) * frac;
 
   const worldX = curveOffset + laneFraction * ROAD_WIDTH;
-  const worldY = roadElevationAt(track, worldZ) + heightOffset;
+  const worldY = roadElevationAt(track, worldZ);
 
-  return project(worldX, worldY, worldZ, camera.x, camera.y, camera.z);
+  return project(worldX, worldY, worldZ, camera.x, camera.y, camera.z, heightOffset);
 }
 
 /**

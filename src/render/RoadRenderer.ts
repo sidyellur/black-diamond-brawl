@@ -245,8 +245,11 @@ export class RoadRenderer {
 
       // Near-edge elevation is the previous segment's far `y`; far-edge
       // elevation is this segment's own `y` (§3.4).
-      const nearElev = track[(segIndex - 1 + len) % len].y;
-      const farElev = segment.y;
+      // Continue the flat runout past the finish instead of projecting the
+      // summit a full mountain above the player on the next wrap.
+      const descent = track[0].grade !== undefined;
+      const nearElev = descent && drawIndex === 0 ? 0 : descent && loopCount ? track[len - 1].y : track[(segIndex - 1 + len) % len].y;
+      const farElev = descent && loopCount ? track[len - 1].y : segment.y;
 
       // §3.3: project the NEAR edge with the current `x`, the FAR edge with
       // `x + dx`. The curve offset is added to the edge's world-X.
@@ -308,6 +311,11 @@ export class RoadRenderer {
       const theme = themeAtSegment(segment);
       const bankWidth = BANK_WIDTH[theme];
       const colors = this.shades[(THEME_INDEX[theme] * DRAW_DISTANCE + i) * SURFACE_BANDS + surfaceBand];
+
+      // Adjacent strips must meet on a whole pixel. Canvas anti-aliasing
+      // otherwise lets the darker base show through like a grid on the snow.
+      near.screenY = Math.round(near.screenY);
+      far.screenY = Math.round(far.screenY);
 
       // Off-piste fills the full screen width behind the road (unaffected by
       // the curve offset).

@@ -16,6 +16,7 @@ export interface HudState {
   riderCount?: number;
   score: number;
   speed: number;
+  pitch?: number;
   position: number;
   elapsedMs: number;
   progress: number;
@@ -498,7 +499,8 @@ export class RaceHud {
     this.score.setText(Math.round(s.score).toLocaleString('en-US'));
     this.speed.setText(`${Math.round(s.speed * 100)}%  PACE`);
     // A surface that caps pace says so in words next to the readout it changes.
-    this.surfaceTag.setText(s.surface ? `${SURFACE_LABELS[s.surface]} · ${surfaceTagDetail(s.surface, s.airborne)}` : '');
+    const slope = s.pitch === undefined ? '' : `${Math.round(Math.atan(s.pitch) * 180 / Math.PI)}°  SLOPE`;
+    this.surfaceTag.setText(s.surface ? `${SURFACE_LABELS[s.surface]} · ${surfaceTagDetail(s.surface, s.airborne)}` : slope);
     this.progress.setText(`${s.modeLabel ?? 'MOUNTAIN RUN'}   ${Math.min(100, Math.floor(s.progress * 100))}%`);
     this.section.setText(s.sectionName ?? '');
     this.split.setText(s.ghostSplit ?? '');

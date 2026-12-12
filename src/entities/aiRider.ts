@@ -1,3 +1,4 @@
+import { coast } from '../track/descent';
 import {
   AI_BUMP_CHECK_INTERVAL_MS,
   AI_CRUISE_SPEED_MAX_FACTOR,
@@ -128,7 +129,7 @@ export class AIRider implements Collidable {
    *  an airborne rider ignores it. `wallsAhead` is true from a short run-up before a tree chute's
    *  first wall tree to its last: the rider leaves an outer lane for an inner one and stays out of
    *  them, ahead of any personality's lane preference. */
-  update(deltaMs: number, obstacles: Obstacle[], player: Player, surface?: Surface, wallsAhead = false): void {
+  update(deltaMs: number, obstacles: Obstacle[], player: Player, surface?: Surface, wallsAhead = false, grade?: number): void {
     if (this.wipedOut || this.finishTimeMs !== null) { this.attack.cancel(); return; }
     const dt = Math.max(0, deltaMs);
     this.surface = surface;
@@ -144,7 +145,9 @@ export class AIRider implements Collidable {
       // catch-up included) is untouched, exactly as before powder existed.
       const factor = surfaceSpeedFactor(surface);
       const cap = this.airborne || factor >= 1 ? Infinity : MAX_SPEED * factor;
-      if (this.speed > cap) {
+      if (grade !== undefined && !this.airborne && factor === 1 && !this.tumbling) {
+        this.speed = coast(this.speed, dt / 1000, grade, !!this.leanDirection, cruise);
+      } else if (this.speed > cap) {
         // Entering powder above its cap: bleed off smoothly, never snap.
         this.speed = Math.max(Math.min(cruise, cap), this.speed - OVERSPEED_DECAY_PER_SECOND * dt / 1000);
       } else {

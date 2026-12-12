@@ -1,3 +1,4 @@
+import { paintValley } from './valleyArt';
 import Phaser from 'phaser';
 import { SCREEN_H, SCREEN_W } from '../config';
 import { mix } from './palette';
@@ -108,6 +109,7 @@ export function generateMountainTextures(scene: Phaser.Scene): void {
     mist.addColorStop(1, index === 2 ? '#bbd7e7' : '#d0ebf9');
     ctx.fillStyle = mist;
     ctx.fillRect(0, 0, RIDGE_WIDTH, layer.height);
+    if (index === 2) paintValley(ctx, RIDGE_WIDTH, random);
     texture.refresh();
   });
 }

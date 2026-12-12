@@ -214,11 +214,11 @@ export class Juice {
   /** Snow off the board while carving. Rate scales with speed, and hard turns
    *  throw noticeably more — that difference is the visual reward for
    *  committing to a carve. */
-  emitCarve(x: number, y: number, speed01: number, leaning: boolean): void {
+  emitCarve(x: number, y: number, speed01: number, leaning: boolean, direction = 0): void {
     if (this.reducedMotion) return;
     const now = this.scene.time.now;
     const elapsed = this.lastCarveTime === 0 ? 16 : Math.min(40, now - this.lastCarveTime);
-    const lateral = x - this.lastCarveX;
+    const lateral = direction || x - this.lastCarveX;
     this.lastCarveX = x;
     this.lastCarveTime = now;
     if (speed01 < 0.12) { this.carveBudget = 0; return; }

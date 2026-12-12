@@ -1,3 +1,4 @@
+import { layDownhill, gradeAt } from '../src/track/descent';
 /** Local model proof for the exact driver serialized into browser acceptance.
  * Uses real production entities and reproduces RaceScene.simulate ordering,
  * including its fixed-60 clock, combat freeze, pickups, recorder and splits.
@@ -24,6 +25,7 @@ import { naturalRaceDriver } from './naturalRaceDriver.mjs';
 
 function makeModel(seed: number, ghost: GhostRecording | null = null) {
   const generated = generateTrack(seed);
+  layDownhill(generated.segments);
   const player = new Player();
   const aiRiders = generated.aiRiders.map((params, i) => new AIRider(cupRivalParams(i, params)));
   const collisions = new CollisionSystem();
@@ -51,7 +53,7 @@ function makeModel(seed: number, ghost: GhostRecording | null = null) {
       const time = this.elapsedRaceMs;
       if (this.simulationHitStopMs > 0) { this.simulationHitStopMs = Math.max(0, this.simulationHitStopMs - delta); return; }
       const previousZ = player.worldZ;
-      player.update(delta, false, surfaceAtZ(generated.segments, player.worldZ));
+      player.update(delta, false, surfaceAtZ(generated.segments, player.worldZ), gradeAt(generated.segments, player.worldZ));
       // The tree chute's outer lanes are walls: count every step the natural driver spends in one (it must be none).
       const underfoot = generated.segments[Math.min(generated.segments.length - 1, Math.floor(player.worldZ / SEGMENT_LENGTH))];
       const wallsNear = underfoot.chute || (underfoot.chuteFunnel && generated.segments[Math.floor(player.worldZ / SEGMENT_LENGTH) + 3]?.chute);
@@ -59,7 +61,7 @@ function makeModel(seed: number, ghost: GhostRecording | null = null) {
       if (this.crestApexZs.some(z => previousZ < z && player.worldZ >= z)) player.jump(true, false);
       collisions.update(player, this.obstacles);
       aiRiders.forEach((rider, i) => {
-        rider.update(delta, this.obstacles, player, surfaceAtZ(generated.segments, rider.worldZ), chuteAhead(generated.segments, rider.worldZ));
+        rider.update(delta, this.obstacles, player, surfaceAtZ(generated.segments, rider.worldZ), chuteAhead(generated.segments, rider.worldZ), gradeAt(generated.segments, rider.worldZ));
         if (rider.finishTimeMs === null && rider.worldZ >= finishSegment.z) rider.finishTimeMs = time;
         if (rider.finishTimeMs !== null) rider.worldZ = finishSegment.z;
         aiCollisions[i].update(rider, this.obstacles);

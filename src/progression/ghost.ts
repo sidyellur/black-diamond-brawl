@@ -32,6 +32,7 @@ export class GhostRecorder {
   private samples: GhostSample[] = [];
   private interval = SAMPLE_INTERVAL_MS;
   private lastTime = -1;
+  private splits: number[] = [];
   private invalid = false;
   private ended = false;
   constructor(private readonly seed: number, private readonly finishZ: number) {}
@@ -40,7 +41,12 @@ export class GhostRecorder {
     if (this.ended || this.invalid) return;
     if (!finite(elapsedMs, 0, MAX_GHOST_TIME_MS) || elapsedMs < this.lastTime || !validPose(pose)) { this.invalid = true; return; }
     this.lastTime = elapsedMs;
-    if (this.samples.length === 0 || elapsedMs - this.samples[this.samples.length - 1][0] + 0.001 >= this.interval) this.append(pack(elapsedMs, pose));
+    // A changing grade makes speed nonlinear between ordinary 100 ms samples.
+    // Retain individual simulation ticks on either side of each split.
+    if (!this.samples.length) this.splits = checkpointWorldZs(pose.worldZ, this.finishZ);
+    const nearSplit = this.splits.some(z => Math.abs(pose.worldZ - z) <= 100);
+    if (nearSplit && this.samples.length && rounded(elapsedMs, 1000) === this.samples[this.samples.length - 1][0]) return;
+    if (nearSplit || this.samples.length === 0 || elapsedMs - this.samples[this.samples.length - 1][0] + 0.001 >= this.interval) this.append(pack(elapsedMs, pose));
   }
   private append(sample: GhostSample): void {
     if (this.samples.length >= MAX_GHOST_SAMPLES) {

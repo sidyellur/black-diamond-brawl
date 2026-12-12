@@ -18,6 +18,15 @@ On a Mac with Xcode 26+, run `npm run ios:open`, choose an iPhone simulator and 
 The app bundles the same game for offline use, supports iOS 15+, and saves progress with native Preferences.
 See [iPhone build and device guide](IPHONE.md). Physical-device signing and installation remain a separate user-dependent step, tracked in [#24](https://github.com/sidyellur/black-diamond-brawl/issues/24).
 
+## Reading the slope
+
+On a Mountain Run, Daily or Cup race, watch the angle below your pace.
+On steep pitches your rider tucks automatically as you pick up speed. Each
+turn costs a little momentum, so choose a clear line early and let the board
+run straight out of a carve. Save boost for gentle stretches. The camera looks
+down the slope toward your landing. Reduced motion disables camera roll and
+lateral lag. Practice and Trick Park keep their fixed training layouts.
+
 ## Five ways to ride
 
 - **Drop In:** race any generated mountain. New Mountain selects another seed; `?seed=42` repeats a course.
@@ -180,7 +189,7 @@ There is no live multiplayer or server verification. The native app shares repro
 also includes the current game's challenge URL. If sharing or clipboard access is unavailable,
 a selectable text dialog is provided.
 
-Current competitive identity is `fixed60-v4 / mountain-v4`. Earlier records remain stored but
+Current competitive identity is `fixed60-v5 / mountain-v5`. Earlier records remain stored but
 are kept separate because scoring and boost rules changed. Corrupt or full storage never prevents
 playing; unsaved progress remains available for the current session. Browser multi-tab updates
 are reconciled where possible, but localStorage is not a cross-process transaction system.
