@@ -4,6 +4,7 @@ export interface RaceOptions {
   seed: number;
   runId: string;
   dailyDate?: string;
+  trickPark?: boolean;
   cupId?: string;
   /** Zero based. */
   roundIndex?: number;

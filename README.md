@@ -14,12 +14,14 @@ On a phone, turn it to landscape. On an iPhone you can tap Share → Add to Home
 
 - **Race** four rivals down a different mountain every time, or replay one with its seed.
 - **Fight.** Hit rivals to stagger them, counter their attacks, or shove them into rocks and trees.
+- **Draft.** Follow a rival in the same lane to charge boost, then pull out to pass.
+- **Grab.** Press F or K in the air, or tap GRAB. Aim for gold on the timing meter. Hold a direction for a tail grab.
 - **Boost.** Near misses, tricks and hits fill a meter you can burn for extra speed, with twin rocket flames out the back of the board.
 - **Grab pickups:** a ski pole, a shield, speed wax and a snowball to throw.
 - **Read the terrain:** powder slows you unless you jump it, ice makes you slide, and the tree chute squeezes everyone into three lanes.
 - **Mind the trees.** The first one is a heavy crash. The second ends your run.
 
-There are five modes: Drop In (a quick race), Practice, a three-race Cup where rivals hold grudges, a Daily Run everyone shares, and a Locker of unlockable boards and jackets.
+There are six modes including Trick Park (six jumps with medals for perfect grabs), Drop In (a quick race), Practice, a three-race Cup where rivals hold grudges, a Daily Run everyone shares, and a Locker of unlockable boards and jackets.
 
 ## Controls
 

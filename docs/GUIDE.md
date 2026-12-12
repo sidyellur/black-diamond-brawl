@@ -21,10 +21,19 @@ See [iPhone build and device guide](IPHONE.md). Physical-device signing and inst
 ## Five ways to ride
 
 - **Drop In:** race any generated mountain. New Mountain selects another seed; `?seed=42` repeats a course.
+- **Trick Park** (T) gives you six flagged jumps. Steer between each pair of flags and jump when they turn green. Land 1, 3, 5 or 6 perfect grabs for Bronze, Silver, Gold or Diamond. Replay to chase your session best. Park medals stay separate from Cup medals.
 - **Practice:** four replayable, guided lessons teach a timed evade/counter, a clean pass around a defender, a trick jump beside a daredevil, and a shove into the rocks. Practice never changes competitive records or rewards.
 - **Cup Series:** three races against the same four named rivals. Standings save between rounds and an interrupted round can be resumed from base camp. Placement points are 10 / 7 / 5 / 3 / 1; a wipeout (a second tree) scores zero. Final standings award gold, silver or bronze for a podium finish. Rivals remember: knock one down or land three hits and it holds a grudge (rides harder, wears a GRUDGE tag and taunts you on the start line); a rival that lands two hits on you leaves a score to settle, worth a one-time +500 SETTLED bonus when you knock it down. Grudges live only inside a Cup and fade when a race gives a rival nothing to resent.
 - **Daily Run:** everyone on the same rules version gets the same course and rivals for the UTC date. Retry today's challenge, then share its seed, date, time and score. Older shared dates are clearly labelled practice.
 - **Locker:** earn and equip four board and four jacket colorways through six challenges. Finish a race, land three tricks, land five hits, finish a whole cup, reach a podium or win gold. Equipment is cosmetic only; there is no shop or currency.
+
+## Grabs and drafting
+
+Follow a moving rival in their lane for a quarter second. The blue wake earns 18 boost per second while you stay close. Jumping, boosting or changing leaders breaks the draft.
+
+Press F or K in midair, or tap GRAB. You get one try per jump. Aim for the gold center of the bar. Hold a direction for a tail grab or release the steering controls for an Indy. An earned counter takes priority.
+
+Land cleanly after clearing a rock or mogul, or taking a big launch. A grab adds 100 points and a perfect grab adds 200, before Flow. Those landings give 20 or 30 boost respectively, including the standard trick reward. Extended jumps still earn the original 250 points without a grab. A perfect flat-ground grab gives 5 boost and no score.
 
 ## Simple controls, skillful combat
 
@@ -41,7 +50,7 @@ See [iPhone build and device guide](IPHONE.md). Physical-device signing and inst
 | `Tab` / `Shift+Tab`, `Enter` | Choose and activate a menu button |
 
 Touch controls appear on touch devices or with `?touch=1`. Carving is two big zones, `‹` and `›`, filling the bottom-left corner of the screen from edge to edge; the whole zone is live, not just the drawn face. Your thumb's position decides the direction: slide it across the middle to switch sides without lifting, and if it drifts off the zone it keeps its last direction until you lift. Tap to change one lane; hold to keep carving. **BOOST**, **JUMP** and **HIT** sit on the right and their tap areas reach beyond the drawn faces, so a near miss still counts, and a held BOOST survives the thumb rolling off the button. Landscape gives the largest controls.
-There is one attack button on touch. **HIT** does the most useful thing at that moment: it takes an open counter, **shoves** when a rival is beside a tree or rock (the button then reads **SHOVE !** and the arrow cue shows the "!"), hits a rival in reach, or throws a held snowball (it then reads **THROW**). It never fires a shove with nothing to push the rival into. The keyboard is unchanged: `F` / `K` always hit and `G` / `L` always shove.
+There is one attack button on touch. **HIT** does the most useful thing at that moment: it takes an open counter, **shoves** when a rival is beside a tree or rock (the button then reads **SHOVE !** and the arrow cue shows the "!"), hits a rival in reach, or throws a held snowball (it then reads **THROW**). It never fires a shove with nothing to push the rival into. In the air, HIT becomes GRAB unless a counter is ready.
 
 Rivals visibly **wind up before striking**. Jump or carve late in the tell to earn a short green
 **COUNTER** window, then use the ordinary Attack button. A counter can beat a faster opponent,
@@ -171,8 +180,8 @@ There is no live multiplayer or server verification. The native app shares repro
 also includes the current game's challenge URL. If sharing or clipboard access is unavailable,
 a selectable text dialog is provided.
 
-Current competitive identity is `fixed60-v3 / mountain-v3`. Earlier records remain stored but
-are kept separate because courses and combat changed. Corrupt or full storage never prevents
+Current competitive identity is `fixed60-v4 / mountain-v4`. Earlier records remain stored but
+are kept separate because scoring and boost rules changed. Corrupt or full storage never prevents
 playing; unsaved progress remains available for the current session. Browser multi-tab updates
 are reconciled where possible, but localStorage is not a cross-process transaction system.
 

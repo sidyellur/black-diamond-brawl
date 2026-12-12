@@ -1,3 +1,4 @@
+import { grabTiming, type Grab, type Timing } from './freestyle';
 import {
   CAMERA_HEIGHT,
   JUMP_AIRTIME_EXTENDED_MS,
@@ -107,10 +108,20 @@ export class Player implements Collidable {
 
   airborne = false;
   private jumpElapsedMs = 0;
+  grab: Grab | null = null;
+  timing: Timing | null = null;
+  get jumpProgress(): number { return this.jumpElapsedMs / this.jumpAirtimeMs; }
+
+  tryGrab(direction: number): void {
+    if (!this.airborne || this.timing || this.hitReacting || this.tumbling) return;
+    this.timing = grabTiming(this.jumpProgress);
+    if (this.timing === 'perfect' || this.timing === 'good') this.grab = direction ? 'tail' : 'indy';
+  }
+
   /** Airtime of the CURRENT/most-recent jump (§4.3): normal or extended. */
   private jumpAirtimeMs = JUMP_AIRTIME_MS;
   /** Whether the current/most-recent jump was an extended (trick) launch off a
-   *  mogul or crest — read by `ScoreTracker` to score only trick landings. */
+   *  mogul or crest — read by `ScoreTracker` to include the extended airtime bonus. */
   extendedJump = false;
 
   /** Run-ending wipeout latch (tree collision, §4.4). Freezes the player;
@@ -266,6 +277,8 @@ export class Player implements Collidable {
     // Airtime is constant, so reach scales with speed and placement's landing
     // zones assume MAX_SPEED. Take off at no more than that.
     this.speed = Math.min(this.speed, MAX_SPEED);
+    this.grab = null;
+    this.timing = null;
     this.airborne = true;
     this.jumpElapsedMs = 0;
     this.extendedJump = extended;

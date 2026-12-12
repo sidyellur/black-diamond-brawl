@@ -53,7 +53,7 @@ test('count per course is 5-9, and the course version moved', () => {
   const mean = counts.reduce((a, b) => a + b, 0) / counts.length;
   console.log(`    pickups per course over ${SEEDS} seeds: min ${min}, max ${max}, mean ${mean.toFixed(2)}`);
   assert.ok(min >= 5 && max <= 9, `count range ${min}..${max}`);
-  assert.equal(COURSE_VERSION, 'mountain-v3');
+  assert.equal(COURSE_VERSION, 'mountain-v4');
 });
 
 test('kind distribution roughly matches the weights', () => {

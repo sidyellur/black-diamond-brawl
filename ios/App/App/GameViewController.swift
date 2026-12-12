@@ -88,7 +88,7 @@ final class GameViewController: CAPBridgeViewController {
             let safe = self.view.safeAreaInsets
             state["safe"] = ["left": safe.left, "top": safe.top, "right": safe.right, "bottom": safe.bottom]
             state["nativeMuted"] = UserDefaults.standard.string(forKey: "CapacitorStorage.bdb-muted") ?? ""
-            state["nativeRecords"] = UserDefaults.standard.string(forKey: "CapacitorStorage.black-diamond-brawl:records:v2") ?? ""
+            state["nativeRecords"] = UserDefaults.standard.string(forKey: "CapacitorStorage.black-diamond-brawl:records:v3") ?? ""
             state["nativeCareer"] = UserDefaults.standard.string(forKey: "CapacitorStorage.black-diamond-brawl:career:v1") ?? ""
             if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]),
                let json = String(data: data, encoding: .utf8) {

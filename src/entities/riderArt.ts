@@ -4,7 +4,7 @@ import { linearGradient, Point, preserveAlphaRim, transformed, VectorPainter } f
 
 /** Original high-resolution vector-style riders, rendered once at boot. */
 export const RIDER_FRAME_SIZE = 192;
-export type RiderPose = 'lean-left' | 'center' | 'lean-right' | 'jump' | 'tumble' | 'hit' | 'swing';
+export type RiderPose = 'lean-left' | 'center' | 'lean-right' | 'jump' | 'tumble' | 'hit' | 'swing' | 'indy' | 'tail';
 export interface RiderPalette { suit: number; board: number }
 export const PLAYER_RIDER_PALETTE: RiderPalette = { suit: RIDER.suit, board: RIDER.board };
 export const RIVAL_RIDER_PALETTES: RiderPalette[] = RIVAL_SUITS.map((suit, i) => ({
@@ -50,6 +50,20 @@ function skeleton(pose: RiderPose): Skeleton {
     base.leftLeg = [[88, 112], [62, 128], [73, 145]];
     base.rightLeg = [[110, 113], [129, 128], [118, 145]];
     base.board = [96, 154]; base.boardAngle = -0.11;
+  } else if (pose === 'indy') {
+    base.shoulder = [98, 83]; base.hip = [92, 115]; base.head = [109, 52];
+    base.leftArm = [[78, 86], [48, 74], [30, 48]];
+    base.rightArm = [[117, 85], [123, 115], [98, 142]];
+    base.leftLeg = [[82, 113], [56, 128], [72, 145]];
+    base.rightLeg = [[104, 112], [138, 109], [119, 130]];
+    base.board = [96, 146]; base.boardAngle = -0.32;
+  } else if (pose === 'tail') {
+    base.shoulder = [109, 79]; base.hip = [97, 115]; base.head = [122, 49];
+    base.leftArm = [[94, 77], [68, 62], [53, 34]];
+    base.rightArm = [[130, 83], [148, 94], [157, 102]];
+    base.leftLeg = [[80, 113], [52, 131], [73, 150]];
+    base.rightLeg = [[103, 110], [120, 104], [115, 126]];
+    base.board = [96, 143]; base.boardAngle = -0.54;
   } else if (pose === 'swing') {
     base.shoulder = [99, 84]; base.head = [98, 53]; base.hip = [96, 128];
     base.leftArm = [[79, 88], [65, 111], [84, 111]];
@@ -82,7 +96,7 @@ export function drawRider(pose: RiderPose, palette: RiderPalette): PixelCanvas {
   drawSleeve(p, s.rightArm, palette.suit, false);
   drawSleeve(p, s.leftArm, palette.suit, true);
   drawJacket(p, s, palette);
-  if (pose === 'swing') drawSleeve(p, s.rightArm, palette.suit, true);
+  if (pose === 'swing' || pose === 'indy' || pose === 'tail') drawSleeve(p, s.rightArm, palette.suit, true);
   drawHelmet(p, s.head, s.headAngle);
   preserveAlphaRim(cv);
   return cv;

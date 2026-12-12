@@ -19,7 +19,7 @@ export const PRACTICE_LESSONS: ReadonlyArray<PracticeLesson> = [
   {
     title: '3 / 4  ·  FOLLOW THE DAREDEVIL',
     instruction: 'Watch the daredevil take the mogul. Jump the mound in your lane, then land.',
-    hint: 'JUMP just before the mound for trick air. Trees cannot be jumped.'
+    hint: 'Jump before the mound. Press HIT at the apex for bonus points.'
   },
   {
     title: '4 / 4  ·  SHOVE INTO THE ROCKS',

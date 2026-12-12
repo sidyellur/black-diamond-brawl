@@ -1,3 +1,4 @@
+import { titleLogo } from '../render/titleArt';
 import Phaser from 'phaser';
 import { getRaceAudio } from '../audio/RaceAudio';
 import { SCREEN_H, SCREEN_W } from '../config';
@@ -51,6 +52,7 @@ export class TitleScene extends Phaser.Scene {
       if (code === 'KeyN') this.newMountain();
       if (code === 'KeyC') this.openMenu('CupScene');
       if (code === 'KeyD') this.startRace(dailyRace());
+      if (code === 'KeyT') this.startPark();
       if (code === 'KeyP') this.startRace({ ...createQuickRace(this.seed), mode: 'practice' });
       if (code === 'KeyL') this.openMenu('LockerScene');
       if (code === 'KeyM') this.toggleMusic();
@@ -80,33 +82,34 @@ export class TitleScene extends Phaser.Scene {
 
   private addBackdrop(): void {
     const art = this.add.graphics().setDepth(-1_000_000_000);
-    art.fillStyle(0xc0d6e7);
-    art.fillTriangle(450, 220, SCREEN_W, 215, SCREEN_W, 330);
-    art.fillStyle(0xeef4fb);
-    art.fillTriangle(480, 220, SCREEN_W, 250, SCREEN_W, 335);
-    art.fillTriangle(480, 220, SCREEN_W, 335, 530, 320);
-    // Carved tracks guide the eye into the rider group.
-    art.lineStyle(3, 0x9cbacf, 0.6);
-    art.beginPath();
-    art.moveTo(652, 332); art.lineTo(742, 371); art.lineTo(635, 443);
-    art.moveTo(659, 330); art.lineTo(751, 371); art.lineTo(648, 444);
-    art.strokePath();
-    // A soft left-side scrim keeps the title readable over the moving mountains.
-    const shade = this.add.graphics().setDepth(-900_000_000);
-    for (let x = 0; x < SCREEN_W; x += 8) {
-      shade.fillStyle(UI.panel, Math.min(0.97, Math.max(0, (765 - x) / 270)));
-      shade.fillRect(x, 0, 8, 448);
+    art.fillStyle(0xe4eaff);
+    art.fillTriangle(400, 326, 960, 208, 960, 448);
+    art.fillRect(490, 310, 470, 138);
+    art.fillStyle(0xfffef4);
+    art.fillTriangle(435, 327, 960, 205, 960, 220);
+    art.fillStyle(0x9fc6e1);
+    for (let i = 0; i < 13; i++) {
+      const y = 270 + i * 12;
+      art.fillTriangle(520, y + 64, 960, y - 64, 960, y - 57);
     }
+    // Diagonal cut and speed lines echo the pitch of the wordmark.
+    const shade = this.add.graphics().setDepth(-900_000_000);
+    shade.fillStyle(0x101a31);
+    shade.fillRect(0, 0, 448, 448);
+    shade.fillTriangle(447, 0, 571, 0, 447, 448);
+    for (let i = 0; i < 4; i++) {
+      shade.fillStyle(0x101a31, 0.8 - i * 0.17);
+      shade.fillTriangle(445, 448, 566 + i * 16, 0, 583 + i * 16, 0);
+    }
+    shade.fillStyle(0x101a31);
+    shade.fillTriangle(419, 336, 960, 277, 960, 448);
+    shade.fillRect(421, 336, 539, 112);
+    shade.fillRect(400, 315, 159, 40);
     const decoration = this.add.graphics();
-    decoration.lineStyle(1, UI.inkHigh, 0.15);
-    decoration.strokeCircle(734, 193, 101);
-    decoration.strokeCircle(734, 193, 108);
-    decoration.lineBetween(612, 193, 624, 193);
-    decoration.lineBetween(844, 193, 856, 193);
-    decoration.lineBetween(734, 74, 734, 84);
     decoration.fillStyle(UI.accentWarn);
     decoration.fillPoints([{ x: 50, y: 29 }, { x: 58, y: 40 }, { x: 50, y: 51 }, { x: 42, y: 40 }], true);
     menuText(this, 70, 40, 'ALPINE COMBAT CIRCUIT', 12, UI.inkMid, true).setOrigin(0, 0.5);
+    this.add.rectangle(861, 40, 140, 52, UI.panel, 0.92);
     menuText(this, 917, 33, 'PERSONAL BEST', 10, UI.inkMid, true).setOrigin(1, 0.5);
     menuText(this, 917, 54, formatPoints(getBestScore()), 23, UI.inkHigh, true).setOrigin(1, 0.5);
   }
@@ -114,9 +117,9 @@ export class TitleScene extends Phaser.Scene {
   private addRiders(): void {
     const textures = [AI_RIDER_TEXTURE_KEYS[0], AI_RIDER_TEXTURE_KEYS[2], getSelectedPlayerTexture(this)];
     const poses = ['lean-right', 'lean-left', 'swing'] as const;
-    const xs = [642, 831, 730];
-    const ys = [259, 255, 295];
-    const scales = [1.9, 1.8, 3.2];
+    const xs = [591, 872, 729];
+    const ys = [285, 247, 310];
+    const scales = [2.5, 2.3, 5.2];
     const shadow = this.add.graphics();
     textures.forEach((key, i) => {
       shadow.fillStyle(0x284761, i === 2 ? 0.18 : 0.13);
@@ -124,25 +127,30 @@ export class TitleScene extends Phaser.Scene {
       const sprite = this.add.image(xs[i], ys[i], key, poses[i]).setOrigin(0.5, 1).setScale(scales[i] * 48 / RIDER_FRAME_SIZE);
       if (!this.reducedMotion) this.tweens.add({ targets: sprite, y: ys[i] - (i === 2 ? 5 : 3), duration: 1600 + i * 270, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
     });
-    menuText(this, 734, 118, 'NO BRAKES. NO FRIENDS.', 10, UI.panel, true).setOrigin(0.5);
-    const flakes = this.add.graphics();
-    flakes.fillStyle(0xffffff, 0.8);
-    [[655, 277], [665, 286], [813, 277], [825, 267], [795, 294], [642, 290]].forEach(([x, y]) => {
-      flakes.fillRect(x, y, 4, 4);
-    });
+    const spray = this.add.graphics();
+    for (let i = 1; i <= 70; i++) {
+      const side = i % 2 ? 1 : -1;
+      const x = 727 + side * (60 + (i * 37) % 120);
+      const y = 295 - ((i * 13) % 43) * Math.abs(x - 727) / 145;
+      spray.fillStyle(0xffffff, 0.45 + (i % 6) / 12);
+      spray.fillTriangle(x, y, x + side * (i % 17), y - i % 9, x, y + 1 + i % 4);
+    }
   }
 
   private addTitle(): void {
-    menuText(this, 45, 85, 'BLACK DIAMOND', 46, UI.inkHigh, true).setLetterSpacing(-2);
-    menuText(this, 41, 128, 'BRAWL', 102, UI.accentWarn, true).setLetterSpacing(-4);
+    titleLogo(this);
     menuText(this, 49, 245, 'Four rivals. One finish line.', 21, UI.inkHigh, true);
-    menuText(this, 49, 276, 'Dodge the trees. Catch big air. Fight for first.', 15, UI.inkMid);
+    menuText(this, 49, 276, 'Draft for boost. Grab over rocks. Fight for first.', 15, UI.inkMid);
     this.dropInButton = menuButton(this, 48, 325, 263, 'DROP IN', 'ENTER', () => this.startRace(), true);
     menuButton(this, 324, 325, 195, 'NEW MOUNTAIN', 'N', () => this.newMountain());
     this.courseLabel = menuText(this, 49, 394, '', 12, UI.inkMid, true).setFontFamily(MONO);
     this.courseRecord = menuText(this, 49, 415, '', 12, UI.inkLow);
   }
 
+
+  private startPark(): void {
+    this.startRace({ ...createQuickRace(this.seed), mode: 'practice', trickPark: true });
+  }
 
   private addModes(): void {
     const cup = getCup();
@@ -155,6 +163,7 @@ export class TitleScene extends Phaser.Scene {
     this.dailyDateText = menuText(this, 743, 370, `${utcDate()} · UTC`, 10, UI.inkMid).setFontFamily(MONO);
     menuButton(this, 550, 390, 176, 'PRACTICE', 'P', () => this.startRace({ ...createQuickRace(this.seed), mode: 'practice' }));
     menuButton(this, 738, 390, 174, 'LOCKER', 'L', () => this.openMenu('LockerScene'));
+    menuButton(this, 346, 9, 170, 'TRICK PARK', 'T', () => this.startPark());
   }
 
   private openMenu(key: 'CupScene' | 'LockerScene'): void {
@@ -172,14 +181,14 @@ export class TitleScene extends Phaser.Scene {
     const touch = this.sys.game.device.input.touch || new URLSearchParams(window.location.search).has('touch');
     const controls = touch ? [
       { x: 24, key: 'TAP / HOLD  ← →', label: 'CARVE', hint: 'Tap a lane · hold to carve' },
-      { x: 172, key: 'TAP  JUMP', label: 'JUMP', hint: 'Time moguls for trick air' },
-      { x: 320, key: 'TAP  HIT', label: 'ATTACK', hint: 'Hit rivals, shove at trees' },
+      { x: 172, key: 'TAP  JUMP', label: 'JUMP', hint: 'Grab at the apex' },
+      { x: 320, key: 'TAP  HIT', label: 'ATTACK', hint: 'Hit on snow · grab in air' },
       { x: 468, key: 'HOLD  BOOST', label: 'BOOST', hint: 'Earn it with risky riding' },
       { x: 790, key: 'TAP  PAUSE', label: 'PAUSE', hint: 'Take a breather' }
     ] : [
       { x: 24, key: '← →  /  A D', label: 'CARVE', hint: 'Tap a lane · hold to carve' },
-      { x: 172, key: 'SPACE  /  ↑ W', label: 'JUMP', hint: 'Time moguls for trick air' },
-      { x: 320, key: 'F  /  K', label: 'ATTACK', hint: 'Hit the amber-marked rival' },
+      { x: 172, key: 'SPACE  /  ↑ W', label: 'JUMP', hint: 'Grab at the apex' },
+      { x: 320, key: 'F  /  K', label: 'ATTACK', hint: 'Hit on snow · grab in air' },
       { x: 468, key: 'G  /  L', label: 'SHOVE', hint: 'Push a rival into trouble' },
       { x: 616, key: 'SHIFT  /  S  /  ↓', label: 'BOOST', hint: 'Earn it with risky riding' },
       { x: 790, key: 'ESC  /  P', label: 'PAUSE', hint: 'Take a breather' }

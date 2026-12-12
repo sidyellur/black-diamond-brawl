@@ -4,28 +4,8 @@ import { SKY, mix } from './palette';
 import { generateMountainTextures, MOUNTAIN_LAYERS, SKY_DETAILS_KEY } from './mountainArt';
 import { DEPTH } from './depth';
 
-/**
- * Sky, sun, and parallax ridges — everything behind the road.
- *
- * The gradient is analytic rather than a hand-picked stop list. Zenith to
- * horizon is a *saturation collapse*, not a hue rotation: the sky does not
- * slide from blue to white, it loses its blue as the air column deepens.
- * Modelling it as per-channel extinction through an airmass reproduces that,
- * including the fact that the change is far from linear — most of the visible
- * variation is packed into the bottom ~20 degrees, which is exactly the part a
- * naive evenly-spaced gradient renders as a flat wash.
- *
- * The sky is baked once into a texture at boot rather than being re-filled
- * every frame. It only depends on screen height, so redrawing several hundred
- * gradient bands per frame would be pure waste.
- */
-
+// The gradient and cloud textures are painted once at boot.
 const SKY_TEXTURE_KEY = 'sky-gradient';
-
-/** Per-channel extinction coefficients. Blue is scattered out of the beam far
- *  more strongly than red, which is the whole reason the sky is blue overhead
- *  and pale at the horizon. */
-const BETA = { r: 0.046, g: 0.109, b: 0.265 } as const;
 
 /** Fraction of screen height the horizon sits at. The road's own vanishing
  *  point is SCREEN_H/2; the sky is generated to run well past it so the haze
@@ -67,26 +47,11 @@ export function generateSkyTexture(scene: Phaser.Scene): void {
  * colour temperature instead of a grey wash laid over everything.
  */
 export function skyColorAt(screenFraction: number): number {
-  // Elevation angle above the horizon, 0..1. Below the horizon we clamp — the
-  // road covers that region anyway.
-  const elevation = Math.max(0, (HORIZON_FRACTION - screenFraction) / HORIZON_FRACTION);
-
-  // Airmass: how much atmosphere the eye looks through. Grows sharply toward
-  // the horizon. The +0.15 floor stops it running to infinity at elevation 0.
-  const airmass = 1 / (elevation + 0.15);
-
-  const ch = (beta: number): number => 255 * (1 - Math.exp(-beta * airmass));
-  const base =
-    ((Math.round(ch(BETA.r)) << 16) | (Math.round(ch(BETA.g)) << 8) | Math.round(ch(BETA.b))) >>> 0;
-
-  // Tint the analytic result toward the authored palette so the sky belongs to
-  // the same colour system as everything else, then add the tight bright band
-  // that hugs the horizon (a ~2 degree e-fold, much sharper than the main
-  // gradient — this is the thing that makes a horizon look like a horizon
-  // rather than the bottom of a gradient).
-  const tinted = mix(base, SKY.mid, 0.42);
-  const murk = Math.exp(-elevation * 9.5);
-  return mix(tinted, SKY.murk, murk * 0.72);
+  const t = Math.max(0, screenFraction);
+  if (t < 0.24) return mix(0x235e99, 0x68b7e5, t / 0.24);
+  if (t < 0.36) return mix(0x68b7e5, 0xbde7f8, (t - 0.24) / 0.12);
+  if (t < 0.46) return mix(0xbde7f8, 0xfffde9, (t - 0.36) / 0.1);
+  return mix(0xfffde9, SKY.murk, Math.min(1, (t - 0.46) / 0.15));
 }
 
 /** Fog colour for geometry at the far plane — sampled from the sky right at
@@ -114,6 +79,7 @@ export class SkyRenderer {
     this.sky.setScrollFactor(0);
 
     this.details = scene.add.image(0, 0, SKY_DETAILS_KEY).setOrigin(0);
+    if (scene.sys?.settings.key === "TitleScene") this.details.setFlipX(true);
     for (const layer of MOUNTAIN_LAYERS) {
       this.mountains.push(scene.add.tileSprite(
         -64, layer.top, SCREEN_W + 128, layer.height, layer.key
