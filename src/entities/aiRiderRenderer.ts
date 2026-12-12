@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { HIT_FLASH_MS, HIT_REACTION_MS, STAGGER_MAX, MAX_ENTITY_SCREEN_FRACTION, SCREEN_W, RIDER_WIDTH_FRACTION, RIDER_JUMP_HEIGHT_WORLD } from '../config';
+import { HIT_FLASH_MS, HIT_REACTION_MS, STAGGER_MAX, MAX_ENTITY_SCREEN_FRACTION, SCREEN_H, SCREEN_W, RIDER_WIDTH_FRACTION, RIDER_JUMP_HEIGHT_WORLD } from '../config';
 import { entityDepth } from '../render/depth';
 import { UI } from '../render/palette';
 import { ShadowRenderer } from '../render/ShadowRenderer';
@@ -111,7 +111,7 @@ export class AIRiderRenderer {
       );
       sprite.setScale(widthPx / PLAYER_FRAME_SIZE);
       const angle = this.reducedMotion ? 0 : rider.tumbling ? Math.sin(this.scene.time.now / 90) * 28
-        : rider.hitReacting ? -10 : lean * 7;
+        : rider.hitReacting ? -10 : lean * 3;
       sprite.setAngle(Phaser.Math.Linear(sprite.angle, angle, 0.28));
       sprite.setPosition(projected.screenX, projected.screenY);
       // Nearer (smaller world-Z) -> higher depth -> drawn on top, same
@@ -139,37 +139,47 @@ export class AIRiderRenderer {
     const late = winding && definition.windupMs - rider.attackElapsedMs <= EVADE_TIMING_MS;
     const phase = rider.knockedDown ? 'DOWN' : winding ? (late ? 'EVADE NOW' : 'WIND-UP') : rider.attackPhase === 'strike' ? 'STRIKE' :
       rider.attackPhase === 'recovery' ? 'OPEN' : rider.airborne ? 'AIR' : '';
-    const name = width >= 55 ? (rider.params.name ?? definition.name) : definition.glyph;
-    // A grudge shows as words (not only colour) on the plate's last line.
     const grudge = rider.grudgeLevel > 0 ? (rider.grudgeLevel > 1 ? 'GRUDGE II' : 'GRUDGE') : '';
-    const subtitle = phase || grudge || (rider.params.name && width >= 55 ? definition.name : '');
-    // Stagger pips live inside the plate (filled square = damage taken), so the
-    // meter adds no floating element. The top text line is a blank spacer the
-    // squares are drawn over; shape (filled vs hollow), not colour, carries the count.
-    const fontSize = Math.min(13, Math.max(10, width * 0.12));
-    const pipSize = Math.round(Math.min(10, Math.max(8, fontSize * 0.8)));
-    const pipGap = 3;
-    const pipsWidth = STAGGER_MAX * pipSize + (STAGGER_MAX - 1) * pipGap;
-    const spacer = '\u00a0'.repeat(Math.ceil(pipsWidth / (fontSize * 0.27)));
-    const body = width >= 55 ? `${definition.glyph} ${name}${subtitle ? `\n${subtitle}` : ''}` : definition.glyph;
-    label.setText(`${spacer}\n${body}`);
-    label.setFontSize(fontSize);
-    label.setPosition(x, Math.max(48, y - width * 0.92 - 8));
-    label.setColor(late ? '#ffffff' : phase === 'OPEN' ? '#46d38a' : phase === 'DOWN' ? '#ff6b5e' : '#f5a623');
-    label.setDepth(entityDepth(rider.worldZ) + 0.5).setVisible(true);
-    tell.setDepth(entityDepth(rider.worldZ) + 0.6);
+    const cue = phase || grudge;
+    // Keep the horizon readable. Distant riders are recognizable by outfit.
+    // Keep urgent calls visible even when a rider is just out of reach.
+    if (width < 48 && !cue && !rider.stagger) { label.setVisible(false); return; }
+    const name = rider.params.name ?? definition.name;
+    const text = cue ? (width < 55 ? cue : name + ' · ' + cue) : name;
+    const accent = late ? 0xff8a43 : phase === 'OPEN' ? UI.accentGood
+      : phase === 'DOWN' ? UI.accentBad : UI.accentWarn;
     const filled = rider.knockedDown ? STAGGER_MAX : rider.stagger;
-    const pipColor = rider.knockedDown ? UI.accentBad : UI.accentWarn;
-    const lineHeight = (label.height - 4) / (body.split('\n').length + 1);
-    const pipY = label.y - label.height + 2 + (lineHeight - pipSize) / 2;
-    for (let i = 0; i < STAGGER_MAX; i++) {
-      const px = x - pipsWidth / 2 + i * (pipSize + pipGap);
-      if (i < filled) tell.fillStyle(pipColor, 1).fillRect(px, pipY, pipSize, pipSize);
-      else tell.lineStyle(1.5, pipColor, 1).strokeRect(px + 0.75, pipY + 0.75, pipSize - 1.5, pipSize - 1.5);
+    const pipSize = 5, pipGap = 2;
+    const pipsWidth = STAGGER_MAX * pipSize + (STAGGER_MAX - 1) * pipGap;
+    const z = entityDepth(rider.worldZ);
+    label.setText(text);
+    // Integer tiers avoid rasterizing a new label on every depth change.
+    const fontSize = cue ? 12 : width >= 85 ? 11 : 10;
+    if (label.style.fontSize !== fontSize + 'px') label.setFontSize(fontSize);
+    const w = label.width + 12 + (filled ? pipsWidth + 6 : 0);
+    const h = label.height + 4;
+    const left = x - w * 0.5;
+    // A trailing rival's label can otherwise run through the player's helmet.
+    let top = Math.max(52, y - width * 0.9 - h - 5);
+    if (Math.abs(x - SCREEN_W / 2) < w / 2 + 48 && top + h > SCREEN_H * 0.65) {
+      if (!cue && !filled) { label.setVisible(false); return; }
+      top = SCREEN_H * 0.65 - h;
+    }
+    tell.setDepth(z + 0.5).fillStyle(UI.panel, cue ? 0.94 : 0.76).fillRoundedRect(left, top, w, h, 4);
+    if (cue) tell.fillStyle(accent).fillRect(left, top + 2, 2, h - 4);
+    label.setPosition(left + 6, top + 2).setDepth(z + 0.6).setVisible(true);
+    if (filled) {
+      // A single compact row reserves the meter only for incoming damage.
+      const pipY = top + (h - pipSize) * 0.5;
+      for (let i = 0; i < STAGGER_MAX; i++) {
+        const px = left + w - 6 - pipsWidth + i * (pipSize + pipGap);
+        if (i < filled) tell.fillStyle(accent).fillRect(px, pipY, pipSize, pipSize);
+        else tell.lineStyle(1, accent).strokeRect(px + 0.5, pipY + 0.5, pipSize - 1, pipSize - 1);
+      }
     }
     if (winding) {
       const barWidth = Math.max(42, Math.min(85, width * 0.85));
-      const barY = label.y + 3;
+      const barY = top + h + 2;
       tell.fillStyle(UI.panel, 0.95).fillRect(x - barWidth / 2 - 2, barY - 2, barWidth + 4, 8);
       tell.fillStyle(late ? UI.inkHigh : UI.accentWarn).fillRect(x - barWidth / 2, barY, barWidth * rider.attackProgress, 4);
       // A static bracket around the rider remains readable in grayscale and
@@ -187,8 +197,8 @@ export class AIRiderRenderer {
       this.pool[index] = sprite;
       const label = this.scene.add.text(0, 0, '', {
         fontFamily: 'Arial, sans-serif', fontSize: '12px', fontStyle: 'bold',
-        color: '#f5a623', backgroundColor: '#121a24', align: 'center', padding: { x: 4, y: 2 }
-      }).setOrigin(0.5, 1);
+        color: '#f9fcff', align: 'left'
+      }).setOrigin(0, 0);
       const tell = this.scene.add.graphics();
       this.labels[index] = label;
       this.tells[index] = tell;

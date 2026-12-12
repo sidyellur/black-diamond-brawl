@@ -2,7 +2,7 @@
 
 A downhill snowboarding combat racer for the **browser and an offline landscape iPhone app**.
 Carve through seeded alpine courses, read your rivals' attacks, jump the ridges and fight for the finish.
-Built with Phaser 3, TypeScript, Vite and Capacitor. All art and sound are original and generated locally.
+Built with Phaser 3, Three.js, TypeScript, Vite and Capacitor. All art and sound are original and generated locally.
 
 ## Play
 
@@ -18,7 +18,30 @@ On a Mac with Xcode 26+, run `npm run ios:open`, choose an iPhone simulator and 
 The app bundles the same game for offline use, supports iOS 15+, and saves progress with native Preferences.
 See [iPhone build and device guide](IPHONE.md). Physical-device signing and installation remain a separate user-dependent step, tracked in [#24](https://github.com/sidyellur/black-diamond-brawl/issues/24).
 
-## Reading the slope
+## Summit 3D
+
+Choose **Summit 3D** at Base Camp or press **R**. For a repeatable run, use `?summit=1&seed=202`. The 1.2 km route has four sections, fourteen orange gates and seven jumps. The seed changes the trees and rocks on the course. This mode requires WebGL 2. If initialization fails, the loading screen links back to the classic races.
+
+| Action | Keyboard | Touch |
+| --- | --- | --- |
+| Set your edge | Hold A or D, or use the arrow keys | Hold either arrow and slide across to switch edges |
+| Brake | Down arrow | Hold both arrows |
+| Tuck and use available boost | Shift or S | Hold Boost |
+| Shoulder check or counter | F or K | Tap Hit or Counter when a rival is in reach |
+| Jump | Space, W or Up arrow | Tap Jump |
+| Grab | F or K in the air | Tap Grab |
+| Pause | Esc or P | Tap the pause button |
+| Watch the highlight | R on the results screen | Tap Best Moment |
+
+Ride through the orange flags and draft behind other riders to charge boost. A hard carve scrubs speed. Release the edge before a straight and let the board run. Powder near the banks makes turns slower. A tree or rock hit costs speed and breaks the scoring chain. You can jump a low rock.
+
+Ride between the blue lines to launch automatically. Tap Jump at the lip for extra height. For a 360 tail grab, hold a direction and grab early in the flight. Tap Jump again when the landing prompt appears to absorb the impact and earn an exit boost. You still get credit for the grab if you miss the landing prompt.
+
+Your first flat-ground grab earns extra points and boost. Ride through a gate or off a ramp to refresh that bonus. Wait for a nearby rival before checking, since missing a check costs speed.
+
+Finish order decides the race. Your Summit score saves separately on this device. Summit uses your Locker colors and leaves Cup standings, unlocks and Daily records alone. **Best Moment** plays back your inputs from this run. Starting another run replaces the replay. Reduced motion keeps the chase view steady and awards spins without rotating the rider.
+
+## Reading the classic slope
 
 On a Mountain Run, Daily or Cup race, watch the angle below your pace.
 On steep pitches your rider tucks automatically as you pick up speed. Each
@@ -27,7 +50,7 @@ run straight out of a carve. Save boost for gentle stretches. The camera looks
 down the slope toward your landing. Reduced motion disables camera roll and
 lateral lag. Practice and Trick Park keep their fixed training layouts.
 
-## Six ways to ride
+## Classic modes and Locker
 
 - **Drop In:** race any generated mountain. New Mountain selects another seed; `?seed=42` repeats a course.
 - **Big Air** (B) is a solo downhill line with six cliff jumps. Jump between green flags, grab in the gold zone, then tap SPIN or press F or K again while the spin prompt is visible to add a 360. Each landed spin earns 350 extra points. Consecutive grabs add 100 more points per link. Ride the blue strip between rocks for 300 points and a faster crossing, or take the open powder on the other side. Only perfect grabs off the flagged jumps count toward medals. Your session best stays separate from Trick Park.

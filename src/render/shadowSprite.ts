@@ -1,9 +1,12 @@
 import Phaser from 'phaser';
+import { drawRider, PLAYER_RIDER_PALETTE, RIDER_FRAME_SIZE } from '../entities/riderArt';
+import { castMask } from './castShadow';
 import { SNOW } from './palette';
 import { PixelCanvas, registerTexture } from './pixel';
 
 export const SHADOW_TEXTURE_KEY = 'contact-shadow';
 export const SHADOW_SIZE = 48;
+export const RIDER_SHADOW_KEY = 'cast-rider';
 
 /**
  * A soft elliptical contact shadow.
@@ -50,6 +53,17 @@ export function generateShadowTexture(scene: Phaser.Scene): void {
   }
 
   registerTexture(scene, SHADOW_TEXTURE_KEY, cv);
+
+  // The low morning sun leaves a silhouette beyond the soft contact patch.
+  // Two shared masks suffice, independent of rider palette or unlocks.
+  const frame = RIDER_FRAME_SIZE;
+  const sheet = new PixelCanvas(frame * 2, frame);
+  sheet.blit(castMask(drawRider('center', PLAYER_RIDER_PALETTE)), 0, 0);
+  sheet.blit(castMask(drawRider('jump', PLAYER_RIDER_PALETTE)), frame, 0);
+  registerTexture(scene, RIDER_SHADOW_KEY, sheet);
+  const texture = scene.textures.get(RIDER_SHADOW_KEY);
+  texture.add('ground-cast', 0, 0, 0, frame, frame);
+  texture.add('jump-cast', 0, frame, 0, frame, frame);
 }
 
 /** The tone a shadow lands on over open piste — used by the palette gate to

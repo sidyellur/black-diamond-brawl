@@ -1,8 +1,9 @@
-import { RIDER, RIVAL_SUITS, mix, shade } from '../render/palette';
+import { RIDER, RIVAL_SUITS, mix } from '../render/palette';
 import { PixelCanvas } from '../render/pixel';
-import { linearGradient, Point, preserveAlphaRim, transformed, VectorPainter } from '../render/vectorArt';
+import type { Point } from '../render/vectorArt';
+import { RiderSurface } from './riderSurface';
 
-/** Original high-resolution vector-style riders, rendered once at boot. */
+/** Original high-resolution depth-shaded riders, rendered once at boot. */
 export const RIDER_FRAME_SIZE = 192;
 export type RiderPose = 'lean-left' | 'center' | 'lean-right' | 'jump' | 'tumble' | 'hit' | 'swing' | 'indy' | 'tail' | 'tuck';
 export interface RiderPalette { suit: number; board: number }
@@ -11,221 +12,254 @@ export const RIVAL_RIDER_PALETTES: RiderPalette[] = RIVAL_SUITS.map((suit, i) =>
   suit, board: i % 2 === 0 ? RIDER.boardAlt : RIDER.board
 }));
 
-interface Skeleton {
-  shoulder: Point; hip: Point; head: Point;
-  leftArm: Point[]; rightArm: Point[];
-  leftLeg: Point[]; rightLeg: Point[];
-  board: Point; boardAngle: number; headAngle: number;
+type Pose = {
+  hip: Point; shoulder: Point; head: Point; tilt: number;
+  elbows: [Point, Point]; hands: [Point, Point]; knees: [Point, Point];
+  board: [x: number, y: number, angle: number];
+};
+
+// Flexion happens at the knees and hips. The hands spread on takeoff and
+// drop on the loaded edge, while both boots stay locked to their bindings.
+const POSES: Record<RiderPose, Pose> = {
+  center: {
+    hip: [83, 108], shoulder: [106, 62], head: [118, 38], tilt: 0.27,
+    elbows: [[58, 84], [138, 86]], hands: [[37, 104], [162, 89]],
+    knees: [[64, 132], [137, 121]], board: [96, 166, -0.19]
+  },
+  'lean-left': {
+    hip: [80, 117], shoulder: [56, 70], head: [51, 44], tilt: -0.19,
+    elbows: [[25, 106], [102, 68]], hands: [[16, 137], [131, 58]],
+    knees: [[53, 144], [116, 129]], board: [98, 166, -0.195]
+  },
+  'lean-right': {
+    hip: [112, 117], shoulder: [137, 68], head: [149, 43], tilt: 0.2,
+    elbows: [[88, 58], [166, 105]], hands: [[58, 43], [175, 133]],
+    knees: [[78, 130], [138, 147]], board: [94, 166, 0.195]
+  },
+  tuck: {
+    hip: [83, 121], shoulder: [111, 84], head: [130, 66], tilt: 0.56,
+    elbows: [[70, 97], [151, 106]], hands: [[45, 110], [127, 117]],
+    knees: [[67, 132], [137, 116]], board: [96, 166, -0.19]
+  },
+  jump: {
+    hip: [94, 103], shoulder: [100, 55], head: [106, 31], tilt: 0.16,
+    elbows: [[51, 59], [144, 58]], hands: [[22, 43], [172, 34]],
+    knees: [[54, 117], [137, 108]], board: [96, 159, -0.19]
+  },
+  indy: {
+    hip: [82, 107], shoulder: [104, 70], head: [120, 52], tilt: 0.5,
+    elbows: [[54, 59], [131, 109]], hands: [[30, 33], [104, 148]],
+    knees: [[46, 123], [137, 109]], board: [96, 148, -0.35]
+  },
+  tail: {
+    hip: [95, 103], shoulder: [117, 67], head: [135, 49], tilt: 0.57,
+    elbows: [[69, 58], [153, 79]], hands: [[47, 29], [157, 105]],
+    knees: [[54, 130], [128, 90]], board: [94, 142, -0.585]
+  },
+  swing: {
+    hip: [89, 105], shoulder: [101, 55], head: [109, 30], tilt: 0.17,
+    elbows: [[57, 80], [148, 54]], hands: [[81, 94], [178, 42]],
+    knees: [[53, 133], [138, 125]], board: [96, 166, -0.19]
+  },
+  hit: {
+    hip: [103, 111], shoulder: [77, 64], head: [58, 43], tilt: -0.39,
+    elbows: [[39, 88], [123, 55]], hands: [[14, 68], [142, 26]],
+    knees: [[54, 117], [144, 136]], board: [97, 166, 0.16]
+  },
+  tumble: {
+    hip: [96, 142], shoulder: [55, 120], head: [35, 104], tilt: -0.9,
+    elbows: [[24, 147], [85, 84]], hands: [[40, 171], [74, 58]],
+    knees: [[120, 166], [118, 94]], board: [155, 114, 1.25]
+  }
+};
+
+const INK = 0x112130;
+const STEEL = 0x88a2bb;
+const BRASS = 0xffad39;
+const WHITE = 0xf5f6ec;
+const at = (a: Point, x: number, y: number): Point => [a[0] + x, a[1] + y];
+function rotate([cx, cy]: Point, angle: number, x: number, y: number): Point {
+  return [cx + x * Math.cos(angle) - y * Math.sin(angle), cy + y * Math.cos(angle) + x * Math.sin(angle)];
 }
 
-const INK = 0x13232f;
-const PANTS = 0x263747;
-const SILVER = 0xb9d2df;
-
-function skeleton(pose: RiderPose): Skeleton {
-  const base: Skeleton = {
-    shoulder: [102, 87], hip: [92, 126], head: [99, 56],
-    leftArm: [[82, 94], [66, 111], [52, 106]],
-    rightArm: [[118, 85], [134, 100], [145, 113]],
-    leftLeg: [[82, 125], [67, 143], [75, 164]],
-    rightLeg: [[102, 124], [123, 136], [119, 156]],
-    board: [97, 167], boardAngle: -0.16, headAngle: -0.16
-  };
-  if (pose === 'lean-left' || pose === 'lean-right') {
-    const side = pose === 'lean-left' ? -1 : 1;
-    base.shoulder = [97 + side * 22, 87];
-    base.hip = [97 + side * 8, 129];
-    base.head = [96 + side * 29, 57];
-    base.headAngle = side * 0.28;
-    base.leftArm = [[base.shoulder[0] - 19, 91], [base.shoulder[0] - 30, 109 + side * 13], [base.shoulder[0] - 41, 117 + side * 18]];
-    base.rightArm = [[base.shoulder[0] + 19, 91], [base.shoulder[0] + 31, 109 - side * 13], [base.shoulder[0] + 44, 116 - side * 19]];
-    base.leftLeg = [[base.hip[0] - 10, 128], [79 + side * 8, 148], [73 - side * 6, 158]];
-    base.rightLeg = [[base.hip[0] + 9, 128], [118 + side * 8, 147], [120 - side * 6, 158]];
-    base.board = [97 - side * 5, 164];
-    base.boardAngle = side * 0.18;
-  } else if (pose === 'tuck') {
-    base.shoulder = [113, 104]; base.hip = [90, 134]; base.head = [120, 75];
-    base.headAngle = 0.23;
-    base.leftArm = [[94, 106], [70, 119], [86, 134]];
-    base.rightArm = [[129, 106], [140, 123], [125, 131]];
-    base.leftLeg = [[81, 132], [61, 141], [75, 164]];
-    base.rightLeg = [[99, 132], [133, 133], [119, 156]];
-  } else if (pose === 'jump') {
-    base.shoulder = [97, 72]; base.hip = [99, 113]; base.head = [95, 42];
-    base.leftArm = [[77, 79], [59, 65], [42, 49]];
-    base.rightArm = [[116, 77], [137, 67], [153, 52]];
-    base.leftLeg = [[88, 112], [62, 128], [73, 145]];
-    base.rightLeg = [[110, 113], [129, 128], [118, 145]];
-    base.board = [96, 154]; base.boardAngle = -0.11;
-  } else if (pose === 'indy') {
-    base.shoulder = [98, 83]; base.hip = [92, 115]; base.head = [109, 52];
-    base.leftArm = [[78, 86], [48, 74], [30, 48]];
-    base.rightArm = [[117, 85], [123, 115], [98, 142]];
-    base.leftLeg = [[82, 113], [56, 128], [72, 145]];
-    base.rightLeg = [[104, 112], [138, 109], [119, 130]];
-    base.board = [96, 146]; base.boardAngle = -0.32;
-  } else if (pose === 'tail') {
-    base.shoulder = [109, 79]; base.hip = [97, 115]; base.head = [122, 49];
-    base.leftArm = [[94, 77], [68, 62], [53, 34]];
-    base.rightArm = [[130, 83], [148, 94], [157, 102]];
-    base.leftLeg = [[80, 113], [52, 131], [73, 150]];
-    base.rightLeg = [[103, 110], [120, 104], [115, 126]];
-    base.board = [96, 143]; base.boardAngle = -0.54;
-  } else if (pose === 'swing') {
-    base.shoulder = [99, 84]; base.head = [98, 53]; base.hip = [96, 128];
-    base.leftArm = [[79, 88], [65, 111], [84, 111]];
-    base.rightArm = [[117, 84], [140, 76], [166, 73]];
-    base.headAngle = 0.09;
-  } else if (pose === 'hit') {
-    base.shoulder = [76, 85]; base.hip = [102, 128]; base.head = [60, 55];
-    base.leftArm = [[60, 90], [40, 76], [26, 57]];
-    base.rightArm = [[93, 85], [114, 63], [132, 52]];
-    base.headAngle = -0.45; base.board = [105, 164]; base.boardAngle = 0.19;
-  } else if (pose === 'tumble') {
-    base.shoulder = [75, 130]; base.hip = [110, 143]; base.head = [49, 114];
-    base.leftArm = [[66, 145], [47, 159], [30, 158]];
-    base.rightArm = [[79, 113], [103, 100], [110, 83]];
-    base.leftLeg = [[106, 151], [106, 172], [124, 176]];
-    base.rightLeg = [[115, 134], [135, 139], [141, 158]];
-    base.board = [149, 116]; base.boardAngle = 1.18; base.headAngle = -0.8;
+function board(r: RiderSurface, s: Pose, color: number, crashed: boolean): [Point, Point] {
+  const [x, y, angle] = s.board;
+  const p = (u: number, v: number) => rotate([x, y], angle, u, v);
+  const half = crashed ? 72 : 81;
+  const paint = mix(color, WHITE, 0.15);
+  r.sweep(p(-half, 0), p(half, 0), 15, (u, v) => {
+    const d = (v * 2 - 1) * half;
+    const end = Math.max(0, (Math.abs(d) - half + 16) / 16);
+    const width = (6.8 + Math.abs(d) * 0.034) * Math.sqrt(1 - end * end);
+    const edge = -u + end * end * 5;
+    if (Math.abs(edge) > width) return;
+    let base = color;
+    const stripe = Math.abs(d - edge * 0.55);
+    if (stripe < 39) base = INK;
+    else if (stripe > 66) base = color;
+    else if (stripe > 59) base = INK;
+    else if (stripe > 53) base = WHITE;
+    else if (stripe > 45) base = paint;
+    if (Math.abs(d) < 14 && Math.abs(d) < 12 - Math.abs(edge) * 2) base = color;
+    if (edge > width - 3) base = edge > width - 1.7 ? INK : STEEL;
+    return [-22 + edge * 0.4 + end * 2, base];
+  });
+  const boots: [Point, Point] = [p(-27, -7), p(27, -7)];
+  for (const side of [-1, 1]) {
+    const j = side * 27;
+    // Rounded toe, tread and shell. The nearer boot kicks out slightly.
+    r.sweep(p(j - 2 * side, -23), p(j, 4), 18, (u, v) => {
+      const toe = side * u;
+      const span = Math.max(0, v - 0.45) * 15;
+      if (toe < -10 || toe > 7 + span || v < 0.08 && Math.abs(u) > 7) return;
+      const base = v > 0.92 ? INK : v > 0.85 ? STEEL : v > 0.6 ? RIDER.boot : RIDER.glove;
+      return [-16 + Math.sqrt(Math.max(0, 100 - u * u)) * 0.45, base];
+    });
+    // Heel cup and ankle ratchets anchored to the board, not the calf.
+    r.sweep(p(j - 2 * side, -16), p(j, 2), 11, (u, v) => {
+      if (Math.abs(u) > 8 + 3 * v) return;
+      let base = v < 0.08 || v > 0.85 ? color : INK;
+      if (v + side * u * 0.016 > 0.36 && v + side * u * 0.016 < 0.57) base = side * u > 4 ? BRASS : STEEL;
+      return [-1 + 2 * Math.cos(u / 9), base];
+    });
   }
-  return base;
+  return boots;
+}
+
+/** Capped, tapered shells sewn around the upper and lower limbs. The two
+ * folds at each flexion point wrap around a cylinder as the limb turns. */
+function cloth(r: RiderSurface, a: Point, b: Point, az: number, bz: number, radius: number,
+  color: number, joint: 'thigh' | 'shin' | 'arm' | 'sleeve'): void {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const length = Math.hypot(dx, dy);
+  const allowance = 0.73 * radius;
+  const start = at(a, -dx * allowance / length, -dy * allowance / length);
+  const end = at(b, dx * allowance / length, dy * allowance / length);
+  const panel = mix(color, INK, 0.48);
+  r.sweep(start, end, radius * 1.25, (x, t) => {
+    const d = t * (length + 2 * allowance) - allowance;
+    const v = Math.max(0, Math.min(1, d / length));
+    const cap = Math.max(0, -d, d - length) / allowance;
+    const u = x / radius;
+    const seam = v + 0.06 * u;
+    const wrinkle = 0.48 * Math.sin(0.47 * d + 0.19 * x) + 0.28 * Math.sin(0.83 * d - 0.31 * x);
+    const half = radius * (1 - (joint === 'sleeve' ? 0.23 : 0.13) * v) + wrinkle;
+    const q = 1 - (x / half) ** 2 - cap * cap;
+    if (q <= 0) return;
+    let base = color;
+    if (joint === 'arm') {
+      if (seam < 0.44) base = INK;
+      if (seam > 0.48 && seam < 0.57) base = WHITE;
+    }
+    if (joint === 'sleeve' && seam > 0.72) base = INK;
+    if (joint === 'shin' && (seam > 0.74 || seam < 0.16)) base = panel;
+    if (joint === 'thigh' && seam > 0.3 && seam < 0.64 && Math.abs(u) < 0.62)
+      base = seam < 0.34 ? STEEL : panel;
+    const lift = (joint === 'arm' ? 0.45 : 0.67) * wrinkle;
+    return [az + (bz - az) * v + half * Math.sqrt(q) + lift, base];
+  });
+}
+
+function glove(r: RiderSurface, elbow: Point, hand: Point, z: number): void {
+  const angle = Math.atan2(elbow[0] - hand[0], hand[1] - elbow[1]);
+  const p = (x: number, y: number) => rotate(hand, angle, x, y);
+  r.sweep(p(0, -9), p(0, 11), 8, (x, t) => {
+    const q = 1 - (x / 7) ** 2 - (2 * t - 1) ** 4;
+    if (q < 0) return;
+    const color = t < 0.24 || t > 0.7 ? INK : t < 0.35 ? STEEL : RIDER.glove;
+    return [z + 6 * Math.sqrt(q), color];
+  });
+  r.sweep(p(4, -4), p(9, 4), 3, (x, t) => {
+    const q = 1 - (x / 3) ** 2 - (2 * t - 1) ** 2;
+    if (q > 0) return [z + 1 + 2 * Math.sqrt(q), RIDER.glove];
+  });
+}
+
+function jacket(r: RiderSurface, s: Pose, suit: number): void {
+  const panel = mix(suit, INK, 0.65);
+  const [x, y] = s.shoulder;
+  const [dx, dy] = [s.hip[0] - x, s.hip[1] - y];
+  const len = Math.hypot(dx, dy);
+  r.sweep(at(s.shoulder, -dx * 11 / len, -dy * 11 / len), at(s.hip, dx * 10 / len, dy * 10 / len), 28, (u, v) => {
+    const chest = v * (len + 21);
+    const hem = v + Math.abs(u) * 0.0017;
+    const fold = Math.sin(chest * 0.55 + u * 0.15) * Math.max(0, v - 0.3)
+      + 0.28 * Math.sin(chest * 0.69 - u * 0.26);
+    const width = 22.5 + 2 * Math.cos(v * 4) + 0.6 * fold;
+    const q = 1 - (u / width) ** 2 - Math.max(0, 1 - v / 0.23) ** 2;
+    if (q <= 0 || hem > 0.995) return;
+    const seam = Math.abs(u + 3 - 2 * v) - (0.57 + (v - 0.5) ** 2) * width;
+    let color = suit;
+    if (hem > 0.9 || seam > 3.2) color = panel;
+    if (hem > 0.84 && hem < 0.868 && u < -9) color = WHITE;
+    if (Math.abs(seam) < 0.65) color = panel;
+    if (hem > 0.95) color = INK;
+    // Sewn mountain insignia, contrasting against every equippable jacket.
+    const peak = Math.abs(u + 3);
+    const ridge = chest - 29 - peak * 0.68;
+    if (peak < 9 && ridge > 0 && ridge < 4) color = WHITE;
+    if (peak < 6 && ridge > 5 && ridge < 7) color = INK;
+    return [2 + 14 * Math.sqrt(q) + 1.25 * fold - 0.12 * u, color];
+  });
+  // Gathered hood and high storm collar.
+  r.sweep(at(s.shoulder, 1, -13), at(s.shoulder, -2, 18), 21, (u, v) => {
+    const q = 1 - (u / 20) ** 2 - (2 * v - 1) ** 2;
+    if (q < 0) return;
+    const seam = v + Math.abs(u) * 0.016;
+    const color = seam > 0.98 ? INK : seam > 0.77 ? suit : panel;
+    return [14 + 7 * Math.sqrt(q) + Math.sin(seam * 17), color];
+  });
+}
+
+function helmet(r: RiderSurface, s: Pose): void {
+  const p = (x: number, y: number) => rotate(s.head, s.tilt, x, y);
+  r.sweep(p(0, 0), s.shoulder, 11, (u, v) => [11 + 4 * Math.cos(u / 8) - 4 * v, RIDER.glove]);
+  r.sweep(p(0, -15), p(0, 16), 16, (u, t) => {
+    const v = t * 31 - 15;
+    const q = 1 - (u / 15) ** 2 - (v / 15.6) ** 2;
+    if (q < 0) return;
+    let depth = 17 + 14.5 * Math.sqrt(q);
+    let color: number = RIDER.helmet;
+    const arc = v - 2.2 + (u * 0.045) ** 2;
+    if (arc > 8) color = INK;
+    if (Math.abs(arc) < 3.3) {
+      color = Math.abs(arc) < 2.1 ? INK : RIDER.glove;
+      if (Math.abs(u + 4) < 2) color = Math.abs(u + 4) < 1 ? RIDER.glove : STEEL;
+      depth += 1.4;
+    }
+    if (arc < -5 && arc > -10 && Math.abs(u + 4) < 8 && (u + 12) % 4 < 1.6) {
+      color = INK;
+      depth -= 1.1;
+    }
+    if (arc > 4 && arc < 9 && u > 3 && u < 8) color = STEEL;
+    return [depth, color];
+  });
+  // The downhill view sees a sliver of mirrored lens on the leading side.
+  r.sweep(p(13, -6), p(14, 8), 4, (u, t) => {
+    const q = 1 - (u / 4) ** 2 - (t * 2 - 1) ** 4;
+    if (q <= 0) return;
+    return [27 + 3 * Math.sqrt(q), q < 0.32 ? INK : t < 0.38 ? 0x14629c : t < 0.5 ? RIDER.goggleGlint : RIDER.goggle];
+  });
 }
 
 /** Pure buffer output keeps the asset lab and contrast gates browser-independent. */
 export function drawRider(pose: RiderPose, palette: RiderPalette): PixelCanvas {
-  const cv = new PixelCanvas(RIDER_FRAME_SIZE, RIDER_FRAME_SIZE);
-  const p = new VectorPainter(cv);
-  const s = skeleton(pose);
-  drawBoard(p, s.board, s.boardAngle, palette.board, pose === 'tumble' ? 0.68 : 1);
-  drawLeg(p, s.rightLeg, false);
-  drawLeg(p, s.leftLeg, true);
-  drawSleeve(p, s.rightArm, palette.suit, false);
-  drawSleeve(p, s.leftArm, palette.suit, true);
-  drawJacket(p, s, palette);
-  if (pose === 'swing' || pose === 'indy' || pose === 'tail') drawSleeve(p, s.rightArm, palette.suit, true);
-  drawHelmet(p, s.head, s.headAngle);
-  preserveAlphaRim(cv);
-  return cv;
-}
-
-function drawBoard(p: VectorPainter, center: Point, angle: number, color: number, scale: number): void {
-  const point = (x: number, y: number): Point => transformed([[x * scale, y * scale]], center[0], center[1], angle)[0];
-  const shape = (points: Point[]): Point[] => points.map(([x, y]) => point(x, y));
-  const outline: Point[] = [[-77, 0], [-70, -7], [-48, -8], [0, -5], [49, -8], [69, -7], [78, -1], [72, 7], [47, 9], [0, 6], [-46, 10], [-68, 8]];
-  p.shape(shape(outline.map(([x, y]) => [x, y + 3])), 0x0c202a, INK, 2);
-  p.shape(shape(outline), linearGradient(center[0] - 50, center[1] - 12, center[0] + 38, center[1] + 9,
-    [mix(color, 0xffffff, 0.65), color, shade(color, 'shadow'), 0x143948]), INK, 2);
-  p.stroke(shape([[-68, -4], [-45, -5], [0, -3], [47, -6], [67, -4]]), 1.2, 0xdcf6fa, false, 0.75);
-  p.polygon(shape([[-62, -5], [-44, -6], [-30, 8], [-44, 9]]), 0xf4f3e9);
-  p.polygon(shape([[-36, -6], [-30, -5], [-15, 7], [-23, 7]]), 0xf0b334);
-  p.polygon(shape([[42, -7], [56, -7], [44, 8], [30, 7]]), 0x123041);
-  p.polygon(shape([[59, -7], [65, -5], [55, 7], [49, 8]]), 0xe9eff2);
-  // Visible steel edge and a pair of binding heel cups.
-  p.stroke(shape([[-69, 7], [-42, 9], [0, 6], [46, 8], [70, 6]]), 1.2, SILVER, false, 0.8);
-  for (const x of [-24, 24]) {
-    p.shape(shape([[x - 9, -9], [x + 7, -9], [x + 10, 3], [x - 10, 4]]), 0x122630, INK, 1.5);
-    p.line(point(x - 7, -7), point(x + 6, -7), 2, 0x7b9ba9);
-    p.line(point(x - 7, 0), point(x + 7, 0), 2.5, 0x283e4a);
+  const s = POSES[pose];
+  const r = new RiderSurface(RIDER_FRAME_SIZE);
+  const feet = board(r, s, palette.board, pose === 'tumble');
+  for (let i = 0; i < 2; i++) {
+    const side = i * 2 - 1;
+    const thigh = at(s.hip, side * 9, 0);
+    const knee = s.knees[i];
+    cloth(r, thigh, knee, 0, -9, 12.5, RIDER.pants, 'thigh');
+    cloth(r, knee, feet[i], -9, -14, 11.5, RIDER.pants, 'shin');
+    const shoulder = at(s.shoulder, side * 16, 3);
+    const z = side === -1 || pose === 'indy' || pose === 'tail' ? 12 : -8;
+    cloth(r, shoulder, s.elbows[i], 1, z, 11, palette.suit, 'arm');
+    cloth(r, s.elbows[i], s.hands[i], z, z + 2, 10, palette.suit, 'sleeve');
+    glove(r, s.elbows[i], s.hands[i], z + 7);
   }
-}
-
-function drawLeg(p: VectorPainter, points: Point[], lit: boolean): void {
-  const [hip, knee, foot] = points;
-  p.stroke(points, 23, INK);
-  p.stroke(points, 19, linearGradient(hip[0] - 8, hip[1], foot[0] + 10, foot[1],
-    lit ? [0x557184, 0x334d60, PANTS, 0x142632] : [0x395568, PANTS, 0x162b37]));
-  p.line([hip[0] - 4, hip[1] + 2], [knee[0] - 5, knee[1] - 1], 2, 0x8da3ad, 0.48);
-  p.ellipse(knee[0], knee[1], 8, 7, 0x1d3341);
-  p.line([knee[0] - 6, knee[1] - 2], [knee[0] + 5, knee[1] + 1], 1.2, 0x738b9a, 0.7);
-  p.line([knee[0] - 6, knee[1] + 4], [knee[0] + 5, knee[1] + 6], 1.2, 0x0f2531);
-  const x = foot[0]; const y = foot[1];
-  p.shape([[x - 8, y - 8], [x + 6, y - 8], [x + 12, y - 1], [x + 12, y + 5], [x - 11, y + 5], [x - 11, y]],
-    linearGradient(x - 5, y - 8, x + 8, y + 5, [0x506877, 0x263b49, 0x142633]), INK, 1.7);
-  p.line([x - 8, y + 3], [x + 10, y + 3], 2, 0x9aadb5);
-  p.line([x - 5, y - 3], [x + 6, y - 3], 2.5, 0x0f202b);
-  p.line([x - 5, y - 3], [x + 5, y - 3], 1, 0xe0af3e);
-}
-
-function drawSleeve(p: VectorPainter, points: Point[], color: number, lit: boolean): void {
-  const [shoulder, elbow, hand] = points;
-  p.stroke(points, 21, INK);
-  p.stroke(points, 17, linearGradient(shoulder[0] - 10, shoulder[1] - 13, hand[0] + 9, hand[1] + 7,
-    [shade(color, lit ? 'hilite' : 'lit'), color, shade(color, 'core')]));
-  p.line([shoulder[0] - 3, shoulder[1] - 3], [elbow[0] - 3, elbow[1] - 4], 2.2, mix(color, 0xffffff, 0.6), 0.6);
-  p.line([elbow[0] - 5, elbow[1] + 2], [elbow[0] + 4, elbow[1] + 5], 1.5, shade(color, 'core'), 0.8);
-  p.line([elbow[0] - 4, elbow[1] + 6], [elbow[0] + 2, elbow[1] + 8], 1, shade(color, 'lit'));
-  const angle = Math.atan2(hand[1] - elbow[1], hand[0] - elbow[0]);
-  p.ellipse(hand[0], hand[1], 10, 8.5, INK, angle);
-  p.ellipse(hand[0] - 1, hand[1] - 2, 8, 6.5, linearGradient(hand[0] - 4, hand[1] - 6, hand[0] + 6, hand[1] + 7,
-    [0x6c7e88, 0x2d414f, 0x122635]), angle);
-  p.line([hand[0] - 4, hand[1] - 4], [hand[0] + 4, hand[1] - 2], 1.4, 0xb1c2c6, 0.8);
-}
-
-function drawJacket(p: VectorPainter, s: Skeleton, palette: RiderPalette): void {
-  const dx = s.hip[0] - s.shoulder[0];
-  const dy = s.hip[1] - s.shoulder[1];
-  const length = Math.hypot(dx, dy);
-  const axis: Point = [dy / length, -dx / length];
-  const point = (x: number, y: number): Point => [s.shoulder[0] + dx * y / 44 + axis[0] * x, s.shoulder[1] + dy * y / 44 + axis[1] * x];
-  const points = (list: Point[]): Point[] => list.map(([x, y]) => point(x, y));
-  const color = palette.suit;
-  p.shape(points([[-16, -8], [0, -12], [18, -6], [22, 10], [16, 30], [18, 42], [5, 47], [-13, 44], [-18, 26], [-23, 9]]),
-    linearGradient(s.shoulder[0] - 23, s.shoulder[1] - 10, s.hip[0] + 22, s.hip[1] + 4,
-      [shade(color, 'hilite'), shade(color, 'lit'), color, shade(color, 'core')]), INK, 2.3);
-  // Panel seams, shoulder yoke and lower storm skirt provide material structure.
-  p.shape(points([[-18, 0], [-7, -5], [10, -3], [19, 3], [15, 12], [0, 7], [-17, 12]]),
-    shade(color, 'shadow'), shade(color, 'core'), 0.7);
-  p.stroke(points([[-17, 1], [-5, -3], [9, -1], [17, 4]]), 1.7, mix(color, 0xffffff, 0.7));
-  p.polygon(points([[-17, 35], [16, 36], [18, 43], [3, 47], [-13, 44]]), shade(color, 'core'));
-  p.stroke(points([[-17, 35], [-2, 37], [16, 36]]), 1.3, mix(color, 0xffffff, 0.4));
-  // Rear-view panel construction: shoulder-blade seams and a sewn back badge.
-  // A full front zipper or face would make the trailing camera read uphill.
-  p.stroke(points([[-17, 10], [-12, 17], [-12, 31]]), 1.3, shade(color, 'core'), false, 0.7);
-  p.stroke(points([[17, 10], [12, 18], [12, 31]]), 1.4, shade(color, 'core'), false, 0.8);
-  p.stroke(points([[-15, 10], [-11, 16], [-11, 29]]), 0.8, mix(color, 0xffffff, 0.5), false, 0.7);
-  p.polygon(points([[1, 11], [9, 21], [1, 31], [-7, 21]]), 0x163440);
-  p.polygon(points([[1, 13], [7, 21], [1, 29], [-5, 21]]), 0xe1ece6);
-  p.polygon(points([[1, 17], [4, 21], [1, 25], [-2, 21]]), shade(color, 'shadow'));
-  p.stroke(points([[-14, 32], [-3, 34], [10, 33]]), 1.6, 0xe9ede4, false, 0.78);
-  // Fold highlights/shadows follow the fabric's tension, not a flat stripe.
-  p.stroke(points([[-15, 15], [-11, 19], [-7, 20]]), 1.3, shade(color, 'hilite'), false, 0.7);
-  p.stroke(points([[8, 27], [14, 31], [8, 32]]), 1.4, shade(color, 'core'), false, 0.7);
-  p.stroke(points([[-12, 31], [-7, 33], [-2, 33]]), 1.1, shade(color, 'hilite'), false, 0.6);
-  // A padded collar sits in front of the helmet's dark neck gaiter.
-  p.shape(points([[-12, -9], [-4, -14], [8, -13], [15, -6], [9, 1], [-6, -1]]),
-    linearGradient(s.shoulder[0], s.shoulder[1] - 14, s.shoulder[0], s.shoulder[1] + 2, [shade(color, 'shadow'), 0x132c39]), INK, 1.5);
-}
-
-/** Three-quarter rear helmet: the gameplay camera follows behind the rider. */
-function drawHelmet(p: VectorPainter, center: Point, angle: number): void {
-  const [cx, cy] = center;
-  const point = (x: number, y: number): Point => transformed([[x, y]], cx, cy, angle)[0];
-  const points = (list: Point[]): Point[] => list.map(([x, y]) => point(x, y));
-  // Dark padded nape and neck gaiter, with no camera-facing chin or mouth.
-  p.shape(points([[-9, 12], [12, 11], [13, 23], [1, 27], [-10, 22]]),
-    linearGradient(cx - 8, cy + 11, cx + 10, cy + 26, [0x59707d, 0x203b4b, 0x112835]), INK, 1.7);
-  p.stroke(points([[-7, 19], [1, 22], [9, 19]]), 1.3, 0x7b909b, false, 0.6);
-  // Sculpted rear shell, broad crown, tapered lower rim and directional light.
-  p.shape(points([[-22, -1], [-18, -15], [-7, -23], [9, -23], [20, -13], [24, 1], [20, 13], [6, 19], [-10, 15], [-20, 8]]),
-    linearGradient(cx - 19, cy - 23, cx + 23, cy + 17, [0xffffff, 0xe7edf1, 0xb2c5d0, 0x567386]), INK, 2.4);
-  p.shape(points([[-14, -13], [-5, -21], [8, -20], [15, -14], [3, -15], [-6, -10]]), 0xffffff, 0xffffff, 0);
-  // Side shell channel and a thinner rear spine emphasise the curved volume.
-  p.stroke(points([[9, -20], [15, -11], [18, -1], [17, 12]]), 3.8, 0x627d8e);
-  p.stroke(points([[8, -20], [12, -12], [15, -2], [14, 11]]), 1.2, 0xfafcf9);
-  p.stroke(points([[-2, -20], [-1, -11], [0, -4]]), 1.1, 0x97afbf, false, 0.8);
-  for (const x of [-11, -5, 1]) p.line(point(x, -9), point(x + 1, -5), 2.2, 0x425e70);
-  // The goggle strap wraps around the BACK, secured with a raised clasp.
-  p.stroke(points([[-21, 1], [-12, 7], [0, 10], [13, 9], [22, 4]]), 6.7, 0x162f3e);
-  p.stroke(points([[-20, 0], [-11, 5], [0, 8], [13, 7], [21, 3]]), 1.2, 0x86a5b8, false, 0.8);
-  p.shape(points([[-4, 6], [3, 7], [4, 13], [-3, 12]]), 0x0c2634, 0xa6bfcc, 0.8);
-  p.line(point(-1, 8), point(0, 11), 1.1, 0xd6e4e8);
-  // Only a slim peripheral lens is visible at the far side of the helmet.
-  p.shape(points([[-23, -2], [-19, -4], [-16, 0], [-17, 9], [-21, 10], [-24, 6]]), 0x112b3b, INK, 1.3);
-  p.shape(points([[-22, 0], [-20, -1], [-18, 1], [-19, 7], [-21, 7]]),
-    linearGradient(cx - 24, cy - 1, cx - 16, cy + 9, [0xe0ffff, 0x56d4e1, 0x205275]), 0x70bfcf, 0.4);
-  p.line(point(-21, 1), point(-21, 5), 0.9, 0xeaffff);
-  // Rear-shell safety decal and lower edge glint remain legible at race scale.
-  p.polygon(points([[5, -3], [8, 0], [5, 3], [2, 0]]), 0xf1f5ec);
-  p.stroke(points([[-9, 13], [4, 17], [16, 13]]), 1.4, 0xc9dde4, false, 0.9);
+  jacket(r, s, palette.suit);
+  helmet(r, s);
+  return r.render();
 }

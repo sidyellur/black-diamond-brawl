@@ -351,7 +351,7 @@ const graphics: any = new Proxy({}, { get: () => (...args: unknown[]) => {
 const sprites: any[] = [];
 const sprite = () => {
   const item: any = { visible: false, frame: '' };
-  for (const method of ['setOrigin', 'setPosition', 'setScale', 'setFlipX', 'setDepth', 'setTint', 'setAlpha']) {
+  for (const method of ['setOrigin', 'setPosition', 'setDisplaySize', 'setScale', 'setFlipX', 'setDepth', 'setTint', 'setAlpha']) {
     item[method] = (...args: unknown[]) => {
       for (const arg of args) if (typeof arg === 'number') assert.ok(Number.isFinite(arg));
       return item;
@@ -377,7 +377,13 @@ for (const section of sample.sections) {
   }
 }
 assert.ok(drawCalls > 0);
-assert.ok(maxSprites <= 36, `bounded visible scenery pool: ${maxSprites}`);
+// Check the near stand, distant stand and projected shadows separately.
+// No single pool may grow beyond the original 36-sprite budget.
+const pools = scenery as unknown as Record<'inner'|'outer'|'shade', unknown[]>;
+for (const layer of ['inner', 'outer', 'shade'] as const) {
+  assert.ok(pools[layer].length > 0 && pools[layer].length <= 36, `bounded ${layer} scenery pool: ${pools[layer].length}`);
+}
+assert.equal(maxSprites, pools.inner.length + pools.outer.length + pools.shade.length);
 for (const theme of ['forest', 'ridge', 'bowl'] as MountainTheme[]) {
   const flat = sample.segments.map((segment) => ({ ...segment, curve: 0, y: 0, theme }));
   const camera = { x: 0, y: CAMERA_HEIGHT, z: 200 * SEGMENT_LENGTH };
@@ -385,8 +391,16 @@ for (const theme of ['forest', 'ridge', 'bowl'] as MountainTheme[]) {
   scenery.render(flat, drawn, camera);
   const visible = sprites.filter((item) => item.visible);
   assert.ok(visible.length > 0);
-  assert.ok(visible.every((item) => theme === 'forest' ? item.frame.startsWith('tree')
-    : item.frame === (theme === 'ridge' ? 'rock' : 'mogul')));
+  const frames = visible.map((s) => s.frame.replace(/-cast$/, ''));
+  const tree = (f: string) => /^tree(-slender|-broad)?$/.test(f);
+  const granite = (f: string) => /^spur-[012]$/.test(f);
+  assert.ok(visible.some((s) => s.frame.endsWith('-cast')), 'foreground casts a shadow');
+  if (theme === 'forest') assert.ok(frames.every(tree));
+  if (theme === 'ridge') assert.ok(frames.every(granite));
+  if (theme === 'bowl') {
+    assert.ok(frames.every((f) => tree(f) || granite(f)));
+    assert.ok(frames.some(granite) && frames.some(tree), 'bowl combines outcrops and distant woods');
+  }
 }
 {
   // A camera approaching and riding through a powder field draws finite geometry and the stipple.

@@ -1,0 +1,557 @@
+#summit {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #102232;
+  font-family: Arial, Helvetica, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  text-transform: uppercase;
+  color: white;
+  font-weight: 800;
+  font-size: clamp(11px, 1.34vmin, 18px);
+  --gold: #ffb331;
+  --blue: #57e6ff;
+  --ink: #081826;
+  --pad: clamp(13px, 3.4vmin, 46px);
+  --glass: linear-gradient(105deg, #061724f5, #0d2134dc);
+  font-variant-numeric: tabular-nums;
+}
+#summit * {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none;
+}
+#summit [hidden] {
+  display: none !important;
+}
+#summit canvas {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+}
+#summit button {
+  font: inherit;
+  cursor: pointer;
+  border: none;
+  color: inherit;
+  background: #0d2032e6;
+  text-transform: uppercase;
+  letter-spacing: 0.065em;
+  padding: 0.95em 1.4em;
+  border-radius: 6px;
+  min-height: 40px;
+  box-shadow: inset 0 0 0 1px #cceafa45;
+}
+#summit button:active,
+#summit button.held {
+  background: #ffad23;
+  color: #0a1829;
+}
+#summit button.primary {
+  background: var(--gold);
+  color: #121e2d;
+  box-shadow: inset 0 -4px #cb731d;
+  padding: 1em 2.4em;
+}
+#summit button:focus-visible {
+  outline: 3px solid white;
+  outline-offset: 3px;
+}
+@media (hover: hover) {
+  #summit button:hover {
+    filter: brightness(1.2);
+    transform: translateY(-1px);
+  }
+}
+#summit .pane {
+  position: absolute;
+  inset: 0;
+  padding: var(--pad);
+  display: flex;
+  flex-direction: column;
+  background:
+    linear-gradient(90deg, #041321ce, transparent 54%), linear-gradient(0deg, #031324dc, transparent 34%);
+}
+#summit .top {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  align-items: center;
+  z-index: 2;
+}
+#summit .top button {
+  min-width: 44px;
+}
+#summit .mark {
+  font-style: italic;
+  letter-spacing: -0.04em;
+  font-size: 1.38em;
+  display: flex;
+  align-items: center;
+  gap: 0.55em;
+}
+#summit .mark i,
+#summit .diamond {
+  display: inline-block;
+  width: 0.78em;
+  height: 0.78em;
+  background: var(--gold);
+  transform: scaleX(0.72) rotate(45deg);
+  box-shadow:
+    inset 0 0 0 0.15em var(--ink),
+    0 0 0 2px var(--gold);
+}
+#summit .actions {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+#summit .pitch {
+  margin: auto 0 auto 2.4vw;
+  max-width: 39vw;
+  text-shadow: 0 2px 24px #05172e66;
+}
+#summit small {
+  display: block;
+  font-size: 1.04em;
+  letter-spacing: 0.18em;
+  line-height: 1.35;
+  color: var(--gold);
+}
+#summit h1 {
+  font-size: clamp(38px, min(7.2vw, 12vh), 148px);
+  font-style: italic;
+  letter-spacing: -0.076em;
+  line-height: 0.86;
+  margin: 0.22em 0 0.24em -0.05em;
+}
+#summit h1 em {
+  color: var(--gold);
+}
+#summit .pitch p {
+  font-size: clamp(13px, 2.04vmin, 26px);
+  font-weight: 500;
+  line-height: 1.4;
+  text-transform: none;
+  margin: 0 0 1.55em;
+  max-width: 29vw;
+}
+#summit .pitch button {
+  font-size: 1.34em;
+}
+#summit .pitch .buttons {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+#summit .hintbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1em 3vw;
+  align-items: center;
+  justify-content: center;
+  padding-top: 1.6em;
+  border-top: 1px solid #d4e6ff59;
+  letter-spacing: 0.06em;
+}
+#summit .hintbar b {
+  color: var(--gold);
+  margin-right: 0.45em;
+}
+#summit .glass {
+  background: var(--glass);
+  border: 1px solid #ecfaff32;
+  box-shadow: 0 5px 22px #16325719;
+  border-radius: 7px;
+}
+#summit .hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+#summit .hud button {
+  pointer-events: auto;
+}
+#summit .racebar {
+  position: absolute;
+  top: var(--pad);
+  left: var(--pad);
+  right: var(--pad);
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+}
+#summit .clockbox {
+  display: flex;
+  padding: 0.8em 1.12em;
+  gap: 1.35em;
+  align-items: center;
+}
+#summit .rank {
+  font-size: 2.38em;
+  font-style: italic;
+  letter-spacing: -0.05em;
+}
+#summit .rank span {
+  font-size: 0.55em;
+  color: #bfd1e4;
+}
+#summit .clockbox .time {
+  font-size: 1.36em;
+}
+#summit .racebar small,
+#summit .pace small {
+  font-size: 0.88em;
+  letter-spacing: 0.1em;
+}
+#summit .trackbox {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(39%, 600px);
+  padding: 0.85em 1.3em;
+}
+#summit .trackrow {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  letter-spacing: 0.085em;
+  margin-bottom: 0.58em;
+  white-space: nowrap;
+}
+#summit .bar {
+  position: relative;
+  height: 5px;
+  background: #45627a;
+  border-radius: 2px;
+}
+#summit .fill {
+  width: 100%;
+  height: 100%;
+  background: var(--blue);
+  transform-origin: left;
+}
+#summit .bar i {
+  position: absolute;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  background: white;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+#summit .stats {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+}
+#summit #pause {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-content: center;
+}
+#summit #pause::before {
+  content: '';
+  width: 5px;
+  height: 15px;
+  border-inline: 4px solid currentColor;
+}
+#summit .points {
+  text-align: right;
+  font-size: 1.76em;
+  font-style: italic;
+}
+#summit .pace {
+  position: absolute;
+  bottom: var(--pad);
+  left: var(--pad);
+  padding: 1em 1.25em;
+  min-width: 15em;
+}
+#summit .pace strong {
+  font-size: 3em;
+  line-height: 1;
+  font-style: italic;
+  margin-right: 0.1em;
+  letter-spacing: -0.055em;
+}
+#summit .pace .trackrow {
+  margin: 1em 0 0.3em;
+  font-size: 0.9em;
+}
+#summit .pace .bar {
+  height: 8px;
+}
+#summit .pace .fill {
+  background: var(--gold);
+}
+#summit .pace.hot .fill {
+  background: var(--blue);
+}
+#summit .callout,
+#summit .tip,
+#summit .count {
+  position: absolute;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  white-space: nowrap;
+}
+#summit .callout {
+  top: 24%;
+  font-weight: 900;
+  letter-spacing: -0.035em;
+  font-size: clamp(18px, 3.45vmin, 42px);
+  font-style: italic;
+  text-shadow:
+    0 2px 3px #001329,
+    0 0 16px #031226,
+    0 0 4px #061d34;
+}
+#summit .callout b {
+  color: var(--gold);
+}
+#summit .callout small {
+  font-style: normal;
+  color: white;
+  font-size: 0.44em;
+  letter-spacing: 0.15em;
+  margin-top: 0.55em;
+}
+#summit .tip {
+  top: 89%;
+  background: #091b2de8;
+  padding: 0.75em 1.32em;
+  letter-spacing: 0.055em;
+  border-left: 3px solid var(--gold);
+  border-radius: 4px;
+  font-size: 1.13em;
+}
+#summit .tip.alert {
+  background: #a42712;
+}
+#summit .count {
+  top: 40%;
+  font-size: 9em;
+  color: white;
+  font-style: italic;
+  text-shadow:
+    0 4px 0 #081826,
+    0 0 25px #0516248f;
+}
+#summit .target {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  font-size: 1.02em;
+  font-style: italic;
+  color: var(--ink);
+  background: var(--gold);
+  padding: 0.35em 0.75em;
+  border-radius: 3px;
+}
+#summit .target:after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: calc(50% - 6px);
+  border: 6px solid transparent;
+  border-top-color: var(--gold);
+}
+#summit .touch {
+  display: none;
+}
+#summit .flash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 14vmin #f34727;
+  opacity: 0;
+}
+#summit .touch button {
+  height: clamp(54px, 14vmin, 104px);
+  width: clamp(58px, 14vmin, 104px);
+  padding: 0;
+  border-radius: 50%;
+  background: #0a2137a8;
+  border: 2px solid #fff9;
+  backdrop-filter: blur(2px);
+}
+#summit .touch button.arrow {
+  font-size: 2em;
+  width: clamp(65px, 18vmin, 135px);
+  border-radius: 16px;
+}
+#summit .touch button.held {
+  background: var(--gold);
+}
+#summit .touch button[data-key='hit'] {
+  background: #063d60cc;
+}
+#summit .touch button[data-key='jump'] {
+  background: #c65413e6;
+}
+#summit .repeat {
+  font-size: 0.95em;
+  letter-spacing: 0.09em;
+  margin: 1.6em 0 0;
+  color: #fff;
+}
+#summit .screening {
+  position: absolute;
+  inset: var(--pad);
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 1em;
+}
+#summit .screening .glass {
+  padding: 1.05em 1.5em;
+  font-size: 1.48em;
+  font-style: italic;
+}
+#summit .screening small {
+  font-size: 0.65em;
+  font-style: normal;
+  margin-bottom: 0.5em;
+}
+#summit .buttons button {
+  white-space: nowrap;
+}
+#summit #replay {
+  padding: 1em 1.2em;
+}
+@media (max-width: 850px) {
+  #summit .pitch .buttons button {
+    padding: 0.85em 1.05em;
+    font-size: 1em;
+  }
+}
+@media (max-height: 530px) {
+  #summit .pitch {
+    margin-left: 1vw;
+  }
+  #summit .pitch p {
+    max-width: 37vw;
+    margin-bottom: 0.8em;
+  }
+  #summit .pitch button {
+    padding: 0.8em 1.7em;
+    font-size: 1.1em;
+  }
+  #summit .hintbar {
+    padding-top: 0.95em;
+    gap: 0.6em 1.4vw;
+    font-size: 0.9em;
+  }
+  #summit .top button {
+    padding: 0.6em 1em;
+    min-height: 34px;
+  }
+  #summit .repeat {
+    margin: 0.8em 0 0;
+  }
+  #summit .callout {
+    top: 27%;
+  }
+}
+@media (pointer: coarse), (max-width: 700px) {
+  #summit .touch {
+    display: flex;
+    position: absolute;
+    left: var(--pad);
+    right: var(--pad);
+    bottom: var(--pad);
+    justify-content: space-between;
+  }
+  #summit .pace {
+    bottom: calc(var(--pad) + clamp(54px, 14vmin, 104px) + 8px);
+    font-size: 0.85em;
+    padding: 0.65em;
+    min-width: 10em;
+  }
+  #summit .pace strong {
+    font-size: 2em;
+  }
+  #summit .pace .trackrow {
+    margin: 0.55em 0 0.25em;
+  }
+  #summit .tip {
+    top: 77%;
+    font-size: 0.95em;
+  }
+  #summit .clockbox {
+    gap: 0.7em;
+    padding: 0.6em 0.8em;
+    font-size: 0.88em;
+  }
+  #summit .stats {
+    gap: 5px;
+  }
+  #summit .trackbox {
+    width: 37%;
+    padding: 0.74em;
+    font-size: 0.89em;
+  }
+}
+@media (max-aspect-ratio: 1/1) {
+  #summit .pane {
+    background: linear-gradient(#061b32c9, transparent 58%), linear-gradient(0deg, #071b32cf, transparent 27%);
+  }
+  #summit .pitch {
+    max-width: 88vw;
+    margin: 8vh auto auto;
+    text-align: center;
+  }
+  #summit .pitch p {
+    max-width: 80vw;
+    font-size: 15px;
+  }
+  #summit .pitch .buttons {
+    justify-content: center;
+  }
+  #summit h1 {
+    font-size: 15vw;
+  }
+  #summit .top {
+    align-items: start;
+  }
+  #summit .mark {
+    font-size: 1em;
+  }
+  #summit .top button {
+    padding: 0.65em;
+    font-size: 0.89em;
+  }
+  #summit .hintbar {
+    gap: 0.8em 1em;
+    padding-top: 0.8em;
+  }
+  #summit .trackbox {
+    top: 63px;
+    width: 100%;
+  }
+  #summit .callout {
+    top: 24%;
+    font-size: 4.6vw;
+  }
+  #summit .tip {
+    top: 76%;
+    font-size: 0.92em;
+    white-space: normal;
+    width: max-content;
+    max-width: 62vw;
+  }
+  #summit .touch button,
+  #summit .touch button.arrow {
+    width: 14vw;
+    height: 14vw;
+  }
+  #summit .touch .actions {
+    gap: 3px;
+  }
+  #summit .pace {
+    bottom: calc(var(--pad) + 15vw + 6px);
+  }
+}

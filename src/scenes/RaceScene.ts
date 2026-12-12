@@ -1146,7 +1146,7 @@ export class RaceScene extends Phaser.Scene {
     // It is presentation only: the collision line remains the exact lane tween.
     const targetAngle = this.player.tumbling ? Math.sin(this.elapsedRaceMs / 90) * 32
       : this.player.hitReacting ? -11 : this.player.swinging ? 8
-      : this.player.airborne ? Math.sin(this.elapsedRaceMs / 180) * 5 : lean * 7;
+      : this.player.airborne ? Math.sin(this.elapsedRaceMs / 180) * 5 : lean * 3.5;
     const spin = !this.reducedMotion && this.air?.spinStart ? this.air.rotation(this.player.jumpProgress) : 0;
     // Keep the centre of mass on the arc while rotating around the tucked torso.
     const radius = spin ? this.playerSprite.displayHeight * 0.45 : 0;
