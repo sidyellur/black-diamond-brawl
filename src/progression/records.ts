@@ -102,7 +102,7 @@ export function createRecordsStore(store: ValueStore, now: () => number = Date.n
     recordRun
   };
 }
-const records = createRecordsStore(localStore(STORAGE_KEYS.recordsV3));
+const records = createRecordsStore(localStore(STORAGE_KEYS.recordsV4));
 export const getBestScore = records.getBestScore;
 export const getCourseRecord = records.getCourseRecord;
 export const recordRun = records.recordRun;

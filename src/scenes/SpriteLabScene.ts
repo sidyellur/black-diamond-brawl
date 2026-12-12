@@ -41,7 +41,7 @@ export class SpriteLabScene extends Phaser.Scene {
     }
     // Must list every pose in the sheet — this is what puts each new frame
     // through the silhouette and outline-contrast gates.
-    const poses: RiderPose[] = ['lean-left', 'center', 'lean-right', 'jump', 'tumble', 'hit', 'swing', 'indy', 'tail'];
+    const poses: RiderPose[] = ['lean-left', 'center', 'lean-right', 'jump', 'tumble', 'hit', 'swing', 'indy', 'tail', 'tuck'];
     for (const pose of poses) {
       entries.push({ name: `player/${pose}`, cv: drawRider(pose, PLAYER_RIDER_PALETTE) });
     }

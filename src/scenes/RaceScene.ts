@@ -1,3 +1,5 @@
+import { layDownhill, gradeAt, sightGrade } from '../track/descent';
+import { setViewGrade } from '../render/project';
 import { Slipstream } from '../entities/freestyle';
 import { PARK_RUNOUT, parkJumps, parkMedal, parkTarget } from '../practice/trickPark';
 import { obstacleLaneFraction } from '../entities/obstacle';
@@ -152,6 +154,10 @@ export class RaceScene extends Phaser.Scene {
   private frameThrows: ThrowEvent[] = [];
   private previousHitReaction = false;
   private worldRoll = 0;
+  private followX = 0;
+  private pressure = 0;
+  private tucked = false;
+  private tracks: { z: number; lane: number; grounded: boolean }[] = [];
   private previousUpdateAt = 0;
   private resumePending = false;
   private fixedClock = new FixedRaceClock();
@@ -223,6 +229,10 @@ export class RaceScene extends Phaser.Scene {
     this.frameThrows = [];
     this.previousHitReaction = false;
     this.worldRoll = 0;
+    this.followX = 0;
+    this.pressure = 0;
+    this.tucked = false;
+    this.tracks.length = 0;
     this.previousUpdateAt = performance.now();
     this.resumePending = false;
     this.worldObjects = [];
@@ -253,6 +263,7 @@ export class RaceScene extends Phaser.Scene {
     this.practiceComplete = false;
     const generated = generateTrack(this.seed);
     this.track = generated.segments;
+    if (!this.park && !this.practiceObjective) layDownhill(this.track);
     this.mountainSections = generated.sections;
     this.obstacles = generated.obstacles;
     this.pickups = generated.pickups;
@@ -412,6 +423,7 @@ export class RaceScene extends Phaser.Scene {
       this.game.events.off(APP_INACTIVE, blur);
       this.game.events.off(CANCEL_INPUT, cancel);
       this.game.events.off(APP_ACTIVE, foreground);
+      setViewGrade(0);
       this.playerInput.destroy();
       this.audio.stopMusic();
       this.audio.ride(0);
@@ -493,15 +505,29 @@ export class RaceScene extends Phaser.Scene {
     // drawn as a fixed screen-space sprite and every rival that came close
     // enough to fight blew up past the screen width.
     const camZ = this.player.worldZ - CAMERA_BACK_Z;
-    const camX = this.player.worldX;
+    // Let the board lead the lens into turns. Bound the lag so a sudden
+    // shove cannot take the next lane out of view.
+    const boardX = this.player.worldX;
+    const chase = this.reducedMotion || this.park || this.practiceObjective ? 1 : 1 - Math.exp(-delta / 78);
+    this.followX += (boardX - this.followX) * chase;
+    this.followX = Phaser.Math.Clamp(this.followX, boardX - 245, boardX + 245);
+    const camX = this.followX;
     const camY = this.player.camY(this.track);
+    const slope = this.track[0].grade === undefined ? 0 : sightGrade(this.track, this.player.worldZ);
+    setViewGrade(slope);
+    const grade = gradeAt(this.track, this.player.worldZ) ?? 0;
+    // Hysteresis keeps the stance stable across small ripples.
+    this.tucked = slope > (this.tucked ? 0.34 : 0.42) && this.player.speed > MAX_SPEED * 0.9;
+    // Load the knees where the pitch starts flattening out.
+    this.pressure = this.reducedMotion || this.player.airborne ? 0 :
+      Phaser.Math.Clamp((grade - slope) * 3 + Math.abs(boardX - camX) / 600, 0, 1);
     const fogColor = horizonFogColor();
 
     const result = this.roadRenderer.render(this.track, camX, camY, camZ, fogColor);
     // Sky draws behind the road but needs this frame's curve offset and the
     // road's measured top edge, so it renders after.
-    this.skyRenderer.render(result.farCurveOffset, camX, result.topScreenY);
-    this.worldRoll = this.reducedMotion ? 0 : Phaser.Math.Linear(this.worldRoll, -this.player.leanDirection * 0.008, 0.12);
+    this.skyRenderer.render(result.farCurveOffset, camX, result.topScreenY, this.reducedMotion && slope ? 0.28 : slope);
+    this.worldRoll = this.reducedMotion ? 0 : Phaser.Math.Linear(this.worldRoll, (camX - boardX) * 0.00009, 1 - Math.exp(-delta / 120));
     this.cameras.main.setRotation(this.worldRoll);
     this.sceneryRenderer.render(this.track, result.drawnSegments, { x: camX, y: camY, z: camZ });
     this.shadows.begin();
@@ -536,6 +562,7 @@ export class RaceScene extends Phaser.Scene {
     this.renderGhost(camX, camY, camZ, result.drawnSegments);
     this.updatePlayerSprite(camX, camY, camZ, result.drawnSegments);
     this.skillArt.clear();
+    this.drawBoardTrack(camX, camY, camZ, result.drawnSegments);
     if (this.park) {
       const target = parkTarget(this.player, this.obstacles);
       for (const jump of this.obstacles) {
@@ -568,7 +595,7 @@ export class RaceScene extends Phaser.Scene {
         this.playerSprite.x,
         this.playerSprite.y,
         this.player.speed / MAX_SPEED,
-        this.player.leanDirection !== 0
+        this.player.leanDirection !== 0, this.player.leanDirection
       );
     }
     this.juice.renderSpeed(this.player.speed, time, this.boost.active);
@@ -733,7 +760,13 @@ export class RaceScene extends Phaser.Scene {
 
     const prevZ = this.player.worldZ;
     const surface = surfaceAtZ(this.track, this.player.worldZ);
-    this.player.update(delta, this.boost.active, surface);
+    this.player.update(delta, this.boost.active, surface, gradeAt(this.track, prevZ));
+    // Sample at simulation rate so turns leave smooth arcs even at low FPS.
+    if (this.player.worldZ > prevZ && this.track[0].grade !== undefined) {
+      this.tracks.push({ z: this.player.worldZ, lane: this.player.laneOffsetFraction,
+        grounded: !this.player.airborne && !this.player.tumbling && !this.player.wipedOut });
+      if (this.tracks.length > 32) this.tracks.shift();
+    }
     const cue = surfaceEntryCue(this.playerSurface, surface);
     this.playerSurface = surface;
     if (cue) this.hud.showSurfaceCue(cue);
@@ -764,7 +797,7 @@ export class RaceScene extends Phaser.Scene {
     // collisions are checked, never rider-vs-rider.
     for (let i = 0; i < this.aiRiders.length; i++) {
       const rider = this.aiRiders[i];
-      rider.update(delta, this.obstacles, this.player, surfaceAtZ(this.track, rider.worldZ), chuteAhead(this.track, rider.worldZ));
+      rider.update(delta, this.obstacles, this.player, surfaceAtZ(this.track, rider.worldZ), chuteAhead(this.track, rider.worldZ), gradeAt(this.track, rider.worldZ));
       if (this.finishSegment && rider.finishTimeMs === null && rider.worldZ >= this.finishSegment.z) {
         rider.finishTimeMs = time;
       }
@@ -937,6 +970,7 @@ export class RaceScene extends Phaser.Scene {
     const courseLength = (this.park ? this.parkFinish : this.finishSegment?.z ?? COURSE_LENGTH_SEGMENTS * SEGMENT_LENGTH) - PLAYER_START_Z;
     this.hud.update({
       parkCue: this.park ? (this.player.airborne ? 'GRAB AT THE APEX' : gate?.cue ?? 'RUNOUT') : undefined,
+      pitch: gradeAt(this.track, this.player.worldZ),
       sectionName: this.park ? this.scoreTracker.perfectGrabs + ' / 6 PERFECT' : this.practiceObjective ? 'TRAINING SLOPE' : sectionAtZ(this.mountainSections, this.player.worldZ)?.name,
       surface: this.playerSurface,
       modeLabel: this.park ? 'TRICK PARK' : this.options.mode === 'daily' ? `DAILY ${this.options.dailyDate} UTC` : this.options.mode === 'cup' ? `CUP · RACE ${(this.options.roundIndex ?? 0) + 1} / 3` : this.practiceObjective ? 'PRACTICE' : this.options.dailyDate ? `${this.options.dailyDate} · PRACTICE` : 'MOUNTAIN RUN',
@@ -992,6 +1026,25 @@ export class RaceScene extends Phaser.Scene {
       jumpHeight: this.player.jumpArcHeight, lean: this.player.leanDirection };
   }
 
+  private drawBoardTrack(x: number, y: number, z: number, drawn: Map<number, DrawnSegment>): void {
+    const camera = { x, y, z };
+    let last = null;
+    for (let i = this.tracks.length - 1; i >= 0; i--) {
+      const sample = this.tracks[i];
+      if (sample.z < this.player.worldZ - 750) break;
+      const point = sample.grounded ? projectEntity(sample.lane, sample.z, this.track, drawn, camera) : null;
+      if (last && point) {
+        const from = last.screenX, to = point.screenX;
+        const width = point.screenW * 0.038;
+        this.skillArt.lineStyle(width, 0x739bbc, 0.24);
+        this.skillArt.lineBetween(from, last.screenY, to, point.screenY);
+        this.skillArt.lineStyle(width * 0.3, 0xffffff, 0.8);
+        this.skillArt.lineBetween(from - width / 2, last.screenY, to - width / 2, point.screenY);
+      }
+      last = point;
+    }
+  }
+
   private renderGhost(camX: number, camY: number, camZ: number, drawn: Map<number, DrawnSegment>): void {
     const pose = this.ghost ? sampleGhost(this.ghost, this.elapsedRaceMs) : null;
     if (!pose) { this.ghostSprite.setVisible(false); return; }
@@ -1027,7 +1080,7 @@ export class RaceScene extends Phaser.Scene {
                 ? PLAYER_FRAMES.LEAN_LEFT
                 : lean > 0
                   ? PLAYER_FRAMES.LEAN_RIGHT
-                  : PLAYER_FRAMES.CENTER;
+                  : this.tucked ? PLAYER_FRAMES.TUCK : PLAYER_FRAMES.CENTER;
     this.playerSprite.setFrame(frame);
 
     if (this.player.hitReactionMsRemaining > HIT_REACTION_MS - HIT_FLASH_MS) {
@@ -1060,7 +1113,8 @@ export class RaceScene extends Phaser.Scene {
       projected.screenW * PLAYER_WIDTH_FRACTION,
       SCREEN_W * MAX_ENTITY_SCREEN_FRACTION
     );
-    this.playerSprite.setScale(widthPx / PLAYER_FRAME_SIZE);
+    const size = widthPx / PLAYER_FRAME_SIZE;
+    this.playerSprite.setScale(size, size * (1 - 0.065 * this.pressure));
     // A little articulated board lean bridges the discrete illustration poses.
     // It is presentation only: the collision line remains the exact lane tween.
     const targetAngle = this.player.tumbling ? Math.sin(this.elapsedRaceMs / 90) * 32

@@ -1,3 +1,4 @@
+import { coast } from '../track/descent';
 import { grabTiming, type Grab, type Timing } from './freestyle';
 import {
   CAMERA_HEIGHT,
@@ -167,7 +168,7 @@ export class Player implements Collidable {
    * it (steer, held repeat, buffered steer, knockback). An airborne rider
    * ignores both.
    */
-  update(deltaMs: number, boosting = false, surface?: Surface): void {
+  update(deltaMs: number, boosting = false, surface?: Surface, grade?: number): void {
     if (this.wipedOut) {
       return; // run-ending wipeout: frozen until the result screen restarts the race
     }
@@ -184,6 +185,9 @@ export class Player implements Collidable {
     const limit = boosted ? cap * BOOST_SPEED_FACTOR : cap;
     if (this.heavyCrashMsRemaining > 0) {
       this.speed = 0; // down hard: no sliding, no auto-acceleration until the tumble ends
+    } else if (grade !== undefined && !this.airborne && !boosted && !this.tumbling &&
+        this.speedCapFactor === 1 && this.speed <= MAX_SPEED * 1.08) {
+      this.speed = coast(this.speed, deltaSeconds, grade, !!this.leanDirection);
     } else if (this.speed > limit) {
       // Boost over, or powder under a fast rider: bleed the excess off linearly
       // rather than snapping.

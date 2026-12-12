@@ -17,7 +17,7 @@ import { PICKUP_KIND_LIST } from '../src/entities/pickup';
 import { deltaL, MIN_OUTLINE_DELTA_L, SNOW } from '../src/render/palette';
 import { measureOutlineContrast, PixelCanvas } from '../src/render/pixel';
 
-const poses: RiderPose[] = ['lean-left', 'center', 'lean-right', 'jump', 'tumble', 'hit', 'swing', 'indy', 'tail'];
+const poses: RiderPose[] = ['lean-left', 'center', 'lean-right', 'jump', 'tumble', 'hit', 'swing', 'indy', 'tail', 'tuck'];
 const kinds: ObstacleArtKind[] = ['tree', 'rock', 'mogul'];
 type Kind = 'rider' | 'tree' | 'rock' | 'mogul' | 'pickup';
 interface Entry { name: string; kind: Kind; cv: PixelCanvas; generationMs: number }
@@ -156,13 +156,13 @@ const geometry: Record<Kind, { minWidth: number; minHeight: number; minFill: num
   pickup: { minWidth: 0.3, minHeight: 0.5, minFill: 0.025 }
 };
 
-check('all nine poses and four rival palettes are generated', () => {
-  assert.equal(poses.length, 9);
+check('all ten poses and four rival palettes are generated', () => {
+  assert.equal(poses.length, 10);
   assert.equal(RIVAL_RIDER_PALETTES.length, 4);
-  assert.equal(entries.filter((entry) => entry.kind === 'rider').length, 45);
+  assert.equal(entries.filter((entry) => entry.kind === 'rider').length, 50);
   assert.equal(entries.filter((entry) => entry.kind === 'tree').length, 3);
   assert.equal(entries.filter((entry) => entry.kind === 'pickup').length, 4);
-  assert.equal(entries.length, 54);
+  assert.equal(entries.length, 59);
   assert.equal(new Set(entries.map((entry) => entry.name)).size, entries.length);
 });
 check('high-resolution gameplay frame sizes stay aligned', () => {
@@ -171,7 +171,7 @@ check('high-resolution gameplay frame sizes stay aligned', () => {
   assert.equal(PICKUP_ART_SIZE, 192);
 });
 
-console.log('\n=== generated gameplay art: 54 buffers ===');
+console.log('\n=== generated gameplay art: 59 buffers ===');
 const reports = entries.map(({ name, kind, cv, generationMs: entryMs }) => {
   const bounds: Bounds = { left: cv.w, top: cv.h, right: -1, bottom: -1 };
   let occupied = 0; let opaque = 0; let fractional = 0;

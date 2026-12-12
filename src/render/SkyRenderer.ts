@@ -103,9 +103,13 @@ export class SkyRenderer {
 
   /** The same curve and lateral-camera parallax used by the road. Clouds and
    * sun stay still, while nearer ridges move more quickly. */
-  render(curveOffset: number, camX: number, topScreenY: number): void {
+  render(curveOffset: number, camX: number, topScreenY: number, grade = 0): void {
+    const pitch = Math.atan(grade) * 140;
+    this.details.y = -pitch * 0.7;
+    this.sky.y = SCREEN_H / 2 - Math.min(36, pitch * 0.54);
     for (let i = 0; i < this.mountains.length; i++) {
       const layer = MOUNTAIN_LAYERS[i];
+      this.mountains[i].y = layer.top - pitch * (0.68 + i * 0.16);
       this.mountains[i].tilePositionX =
         curveOffset * layer.parallax + camX * layer.parallax * 0.0009;
     }

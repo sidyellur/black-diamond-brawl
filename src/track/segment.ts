@@ -15,6 +15,8 @@ export interface Segment {
   /** World elevation at the segment's FAR edge. A segment's near-edge
    *  elevation is the previous segment's far-edge `y` (design-spec §3.4). */
   y: number;
+  /** Positive vertical drop per forward unit on a point-to-point descent. */
+  grade?: number;
   /** World-Z of the segment's near edge (`index * SEGMENT_LENGTH`). */
   z: number;
   /** Alternates every few segments to drive alternating snow/rumble shading. */
@@ -58,11 +60,14 @@ export function roadElevationAt(track: Segment[], z: number): number {
 
   const len = track.length;
   const trackLength = len * SEGMENT_LENGTH;
+  const descent = track[0].grade !== undefined;
+  if (descent && z >= trackLength) return track[len - 1].y;
+  if (descent && z <= 0) return 0;
   const zMod = ((z % trackLength) + trackLength) % trackLength;
   const baseIndex = Math.floor(zMod / SEGMENT_LENGTH) % len;
   const fraction = (zMod % SEGMENT_LENGTH) / SEGMENT_LENGTH;
 
-  const nearY = track[(baseIndex - 1 + len) % len].y;
+  const nearY = descent && baseIndex === 0 ? 0 : track[(baseIndex - 1 + len) % len].y;
   const farY = track[baseIndex].y;
 
   return nearY + (farY - nearY) * fraction;

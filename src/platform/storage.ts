@@ -3,9 +3,9 @@ import { Preferences } from '@capacitor/preferences';
 
 export const STORAGE_KEYS = {
   records: 'black-diamond-brawl:records:v1',
-  recordsV3: 'black-diamond-brawl:records:v3',
+  recordsV4: 'black-diamond-brawl:records:v4',
   career: 'black-diamond-brawl:career:v1',
-  ghosts: 'black-diamond-brawl:ghosts:v2',
+  ghosts: 'black-diamond-brawl:ghosts:v3',
   muted: 'bdb-muted',
   music: 'bdb-music'
 } as const;

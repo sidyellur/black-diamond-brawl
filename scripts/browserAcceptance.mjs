@@ -386,12 +386,12 @@ try {
   await clickGame(800, 480);
   await scene('TitleScene');
   check('base camp preserves the most recently raced mountain', await page.evaluate(() => window.__game.scene.getScene('TitleScene').seed), nextSeed);
-  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('black-diamond-brawl:records:v3')));
-  check('completed attempts are saved exactly once', stored.courses[`fixed60-v4/mountain-v4/${chosenSeed}`].attempts, 3);
-  check('only a completed finish establishes the new mountain time record', stored.courses[`fixed60-v4/mountain-v4/${nextSeed}`].bestTimeSeconds > 94 && stored.courses[`fixed60-v4/mountain-v4/${chosenSeed}`].bestTimeSeconds === null);
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('black-diamond-brawl:records:v4')));
+  check('completed attempts are saved exactly once', stored.courses[`fixed60-v5/mountain-v5/${chosenSeed}`].attempts, 3);
+  check('only a completed finish establishes the new mountain time record', stored.courses[`fixed60-v5/mountain-v5/${nextSeed}`].bestTimeSeconds > 94 && stored.courses[`fixed60-v5/mountain-v5/${chosenSeed}`].bestTimeSeconds === null);
   await page.reload({ waitUntil: 'networkidle' });
   await scene('TitleScene');
-  check('mountain records survive a page reload', await page.evaluate((seed) => JSON.parse(localStorage.getItem('black-diamond-brawl:records:v3')).courses[`fixed60-v4/mountain-v4/${seed}`].attempts, chosenSeed), 3);
+  check('mountain records survive a page reload', await page.evaluate((seed) => JSON.parse(localStorage.getItem('black-diamond-brawl:records:v4')).courses[`fixed60-v5/mountain-v5/${seed}`].attempts, chosenSeed), 3);
   await page.context().close();
 
   phase = 'portrait touch and pointer cancellation';

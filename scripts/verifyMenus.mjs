@@ -19,7 +19,7 @@ const state = () => page.evaluate(() => {
   const result = window.__game.scene.getScene('ResultScene');
   return { options: race.options, texture: race.playerSprite?.texture.key, result: result.resultData };
 });
-const storage = () => page.evaluate(() => ({ career: localStorage.getItem('black-diamond-brawl:career:v1'), records: localStorage.getItem('black-diamond-brawl:records:v3') }));
+const storage = () => page.evaluate(() => ({ career: localStorage.getItem('black-diamond-brawl:career:v1'), records: localStorage.getItem('black-diamond-brawl:records:v4') }));
 const tap = async (x, y) => {
   const rect = await page.locator('canvas').boundingBox(); assert.ok(rect);
   await page.touchscreen.tap(rect.x + x * rect.width / 960, rect.y + y * rect.height / 540);

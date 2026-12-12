@@ -61,6 +61,7 @@ try {
   await step('palette contrast', () => run('npm', ['run', 'verify:palette']));
   await step('illustrated asset integrity', () => run('npm', ['run', 'verify:art']));
   await step('rendering geometry', () => run('npm', ['run', 'verify:rendering']));
+  await step('downhill sightlines and momentum', () => run('node', ['--import', 'tsx', 'scripts/verifyDescent.ts']));
   await step('combat logic', () => run('npm', ['run', 'verify:combat']));
   await step('rival pack pacing', () => run('npm', ['run', 'verify:pacing']));
   await step('scoring and flow', () => run('npm', ['run', 'verify:scoring']));

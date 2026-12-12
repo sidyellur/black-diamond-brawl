@@ -34,7 +34,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             // Isolated simulator installation, never enabled by ordinary launch.
             UserDefaults.standard.removeObject(forKey: "CapacitorStorage.bdb-muted")
             UserDefaults.standard.removeObject(forKey: "CapacitorStorage.black-diamond-brawl:records:v1")
-            for key in ["records:v3", "career:v1", "ghosts:v2"] {
+            for key in ["records:v4", "career:v1", "ghosts:v3"] {
                 UserDefaults.standard.removeObject(forKey: "CapacitorStorage.black-diamond-brawl:" + key)
             }
         }
@@ -45,8 +45,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 "{\"bestScore\":4321,\"courses\":{\"202\":{\"bestScore\":1234,\"bestTimeSeconds\":42.5,\"attempts\":3,\"lastPlayed\":1700000000000}}}",
                 forKey: "CapacitorStorage.black-diamond-brawl:records:v1")
             UserDefaults.standard.set(
-                "{\"version\":2,\"rulesVersion\":\"fixed60-v4\",\"courseVersion\":\"mountain-v4\",\"bestScore\":4321,\"courses\":{\"fixed60-v4/mountain-v4/202\":{\"bestScore\":1234,\"bestTimeSeconds\":42.5,\"attempts\":3,\"lastPlayed\":1700000000000}},\"receipts\":[]}",
-                forKey: "CapacitorStorage.black-diamond-brawl:records:v3")
+                "{\"version\":2,\"rulesVersion\":\"fixed60-v5\",\"courseVersion\":\"mountain-v5\",\"bestScore\":4321,\"courses\":{\"fixed60-v5/mountain-v5/202\":{\"bestScore\":1234,\"bestTimeSeconds\":42.5,\"attempts\":3,\"lastPlayed\":1700000000000}},\"receipts\":[]}",
+                forKey: "CapacitorStorage.black-diamond-brawl:records:v4")
         }
         // Block HTTP(S) inside WKWebView BEFORE its first navigation. This
         // verifies bundled/offline boot without changing host network settings.

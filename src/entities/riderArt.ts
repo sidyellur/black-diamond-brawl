@@ -4,7 +4,7 @@ import { linearGradient, Point, preserveAlphaRim, transformed, VectorPainter } f
 
 /** Original high-resolution vector-style riders, rendered once at boot. */
 export const RIDER_FRAME_SIZE = 192;
-export type RiderPose = 'lean-left' | 'center' | 'lean-right' | 'jump' | 'tumble' | 'hit' | 'swing' | 'indy' | 'tail';
+export type RiderPose = 'lean-left' | 'center' | 'lean-right' | 'jump' | 'tumble' | 'hit' | 'swing' | 'indy' | 'tail' | 'tuck';
 export interface RiderPalette { suit: number; board: number }
 export const PLAYER_RIDER_PALETTE: RiderPalette = { suit: RIDER.suit, board: RIDER.board };
 export const RIVAL_RIDER_PALETTES: RiderPalette[] = RIVAL_SUITS.map((suit, i) => ({
@@ -43,6 +43,13 @@ function skeleton(pose: RiderPose): Skeleton {
     base.rightLeg = [[base.hip[0] + 9, 128], [118 + side * 8, 147], [120 - side * 6, 158]];
     base.board = [97 - side * 5, 164];
     base.boardAngle = side * 0.18;
+  } else if (pose === 'tuck') {
+    base.shoulder = [113, 104]; base.hip = [90, 134]; base.head = [120, 75];
+    base.headAngle = 0.23;
+    base.leftArm = [[94, 106], [70, 119], [86, 134]];
+    base.rightArm = [[129, 106], [140, 123], [125, 131]];
+    base.leftLeg = [[81, 132], [61, 141], [75, 164]];
+    base.rightLeg = [[99, 132], [133, 133], [119, 156]];
   } else if (pose === 'jump') {
     base.shoulder = [97, 72]; base.hip = [99, 113]; base.head = [95, 42];
     base.leftArm = [[77, 79], [59, 65], [42, 49]];
