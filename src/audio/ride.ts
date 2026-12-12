@@ -6,6 +6,7 @@
  */
 export interface RideState {
   speed01: number;
+  storm?: number;
   airborne: boolean;
   carving: boolean;
   boosting: boolean;
@@ -29,6 +30,10 @@ export function rideTargets(s: RideState, out: RideTargets = { windGain: 0, wind
   out.boardGain = s.airborne ? 0 : 0.3 * sp ** 2.4 * (s.carving ? 1.6 : 1) * (powder ? 0.45 : 1);
   out.boardFreq = (900 + 1500 * sp) * (powder ? 0.6 : 1);
   out.edgeGain = ice && !s.airborne ? 0.55 * sp ** 1.5 * (s.carving ? 1 : 0.35) : 0;
+  const gust = s.storm ?? 0;
+  out.windGain *= 1 + gust * 0.24;
+  out.windFreq *= 1 + gust * 0.28;
+  if (s.carving && !s.airborne && !ice) out.edgeGain = sp * (powder ? 0.025 : 0.085);
   return out;
 }
 

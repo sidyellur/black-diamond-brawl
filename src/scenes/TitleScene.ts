@@ -52,6 +52,7 @@ export class TitleScene extends Phaser.Scene {
       if (code === 'KeyN') this.newMountain();
       if (code === 'KeyC') this.openMenu('CupScene');
       if (code === 'KeyD') this.startRace(dailyRace());
+      if (code === 'KeyB') this.startPark(true);
       if (code === 'KeyT') this.startPark();
       if (code === 'KeyP') this.startRace({ ...createQuickRace(this.seed), mode: 'practice' });
       if (code === 'KeyL') this.openMenu('LockerScene');
@@ -108,7 +109,7 @@ export class TitleScene extends Phaser.Scene {
     const decoration = this.add.graphics();
     decoration.fillStyle(UI.accentWarn);
     decoration.fillPoints([{ x: 50, y: 29 }, { x: 58, y: 40 }, { x: 50, y: 51 }, { x: 42, y: 40 }], true);
-    menuText(this, 70, 40, 'ALPINE COMBAT CIRCUIT', 12, UI.inkMid, true).setOrigin(0, 0.5);
+    menuText(this, 70, 40, 'ALPINE CIRCUIT', 12, UI.inkMid, true).setOrigin(0, 0.5);
     this.add.rectangle(861, 40, 140, 52, UI.panel, 0.92);
     menuText(this, 917, 33, 'PERSONAL BEST', 10, UI.inkMid, true).setOrigin(1, 0.5);
     menuText(this, 917, 54, formatPoints(getBestScore()), 23, UI.inkHigh, true).setOrigin(1, 0.5);
@@ -148,8 +149,8 @@ export class TitleScene extends Phaser.Scene {
   }
 
 
-  private startPark(): void {
-    this.startRace({ ...createQuickRace(this.seed), mode: 'practice', trickPark: true });
+  private startPark(bigAir = false): void {
+    this.startRace({ ...createQuickRace(this.seed), mode: 'practice', trickPark: true, bigAir });
   }
 
   private addModes(): void {
@@ -163,6 +164,7 @@ export class TitleScene extends Phaser.Scene {
     this.dailyDateText = menuText(this, 743, 370, `${utcDate()} · UTC`, 10, UI.inkMid).setFontFamily(MONO);
     menuButton(this, 550, 390, 176, 'PRACTICE', 'P', () => this.startRace({ ...createQuickRace(this.seed), mode: 'practice' }));
     menuButton(this, 738, 390, 174, 'LOCKER', 'L', () => this.openMenu('LockerScene'));
+    menuButton(this, 212, 9, 124, 'BIG AIR', 'B', () => this.startPark(true));
     menuButton(this, 346, 9, 170, 'TRICK PARK', 'T', () => this.startPark());
   }
 

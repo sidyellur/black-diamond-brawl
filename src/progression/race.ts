@@ -5,6 +5,7 @@ export interface RaceOptions {
   runId: string;
   dailyDate?: string;
   trickPark?: boolean;
+  bigAir?: boolean;
   cupId?: string;
   /** Zero based. */
   roundIndex?: number;

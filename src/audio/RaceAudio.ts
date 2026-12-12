@@ -155,11 +155,11 @@ export class RaceAudio {
   }
 
   /** Speed, surface and board layers. Also pumps the music schedule from the frame loop. */
-  ride(speed01: number, airborne = false, carving = false, boosting = false, surface?: RideState['surface']): void {
+  ride(speed01: number, airborne = false, carving = false, boosting = false, surface?: RideState['surface'], storm = 0): void {
     if (!this.active || !this.context || !this.rideLayers) return;
     const now = this.context.currentTime;
     const state = this.rideState;
-    state.speed01 = speed01; state.airborne = airborne; state.carving = carving; state.boosting = boosting; state.surface = surface;
+    state.speed01 = speed01; state.airborne = airborne; state.carving = carving; state.boosting = boosting; state.surface = surface; state.storm = storm;
     this.rideLayers.set(state, now);
     if (this.musicWanted) {
       if (this.musicAudible) this.syncMusic(); else this.haltMusic();

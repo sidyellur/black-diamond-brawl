@@ -1,3 +1,4 @@
+import { celebrate } from '../render/alpine';
 import Phaser from 'phaser';
 import { SCREEN_H, SCREEN_W } from '../config';
 import { ScoreBreakdown } from '../entities/scoring';
@@ -100,6 +101,7 @@ export class ResultScene extends Phaser.Scene {
     if (data.grudgeNote) menuText(this, 49, 406, data.grudgeNote, 12, UI.accentWarn, true);
 
     this.addBreakdown(b);
+    if (b.finished && b.position === 1) celebrate(this, matchMedia("(prefers-reduced-motion: reduce)").matches);
     const advice = !b.finished ? 'The first tree is a heavy crash; the second ends your run, even in the air. Jump rocks; carve around trees.'
       : b.combatHitCount === 0 ? 'Find the amber target and press F or K. Deliberate hits score 250 points.'
       : b.trickJumpCount === 0 ? 'Grab at the apex over a rock or mogul for extra points.'
