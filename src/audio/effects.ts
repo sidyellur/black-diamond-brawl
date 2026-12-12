@@ -200,6 +200,7 @@ export const SOUNDS: Record<SoundKind, SoundDef> = {
     label: 'TRICK LANDING', group: 'Score', maxS: 0.9,
     build: v => {
       v.tone('sine', 180, 80, 0, 0.12, 0.45);
+      v.hit('bandpass', 3800, 0.035, 0.32, 0.23, { f1: 720, q: 0.8 });
       v.hit('lowpass', 2800, 0, 0.12, 0.4, { f1: 900 });
       [523, 659, 784, 1047].forEach((f, i) => {
         v.tone('triangle', f, f, 0.04 + i * 0.065, 0.28, 0.34, { attack: 0.004 });

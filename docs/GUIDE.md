@@ -27,14 +27,17 @@ run straight out of a carve. Save boost for gentle stretches. The camera looks
 down the slope toward your landing. Reduced motion disables camera roll and
 lateral lag. Practice and Trick Park keep their fixed training layouts.
 
-## Five ways to ride
+## Six ways to ride
 
 - **Drop In:** race any generated mountain. New Mountain selects another seed; `?seed=42` repeats a course.
+- **Big Air** (B) is a solo downhill line with six cliff jumps. Jump between green flags, grab in the gold zone, then tap SPIN or press F or K again while the spin prompt is visible to add a 360. Each landed spin earns 350 extra points. Consecutive grabs add 100 more points per link. Ride the blue strip between rocks for 300 points and a faster crossing, or take the open powder on the other side. Only perfect grabs off the flagged jumps count toward medals. Your session best stays separate from Trick Park.
 - **Trick Park** (T) gives you six flagged jumps. Steer between each pair of flags and jump when they turn green. Land 1, 3, 5 or 6 perfect grabs for Bronze, Silver, Gold or Diamond. Replay to chase your session best. Park medals stay separate from Cup medals.
 - **Practice:** four replayable, guided lessons teach a timed evade/counter, a clean pass around a defender, a trick jump beside a daredevil, and a shove into the rocks. Practice never changes competitive records or rewards.
 - **Cup Series:** three races against the same four named rivals. Standings save between rounds and an interrupted round can be resumed from base camp. Placement points are 10 / 7 / 5 / 3 / 1; a wipeout (a second tree) scores zero. Final standings award gold, silver or bronze for a podium finish. Rivals remember: knock one down or land three hits and it holds a grudge (rides harder, wears a GRUDGE tag and taunts you on the start line); a rival that lands two hits on you leaves a score to settle, worth a one-time +500 SETTLED bonus when you knock it down. Grudges live only inside a Cup and fade when a race gives a rival nothing to resent.
 - **Daily Run:** everyone on the same rules version gets the same course and rivals for the UTC date. Retry today's challenge, then share its seed, date, time and score. Older shared dates are clearly labelled practice.
 - **Locker:** earn and equip four board and four jacket colorways through six challenges. Finish a race, land three tricks, land five hits, finish a whole cup, reach a podium or win gold. Equipment is cosmetic only; there is no shop or currency.
+
+Snow squalls come and go at the same locations on each replay. Wind rises in a squall and the board edge scrapes through a carve. Reduced motion keeps the spin bonus while disabling the rotation, extra snow streaks, final jump slow motion and celebration animation.
 
 ## Grabs and drafting
 

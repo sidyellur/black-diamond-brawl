@@ -72,7 +72,7 @@ try {
   await step('interrupted mobile audio recovery', () => run('node', ['--import', 'tsx', 'scripts/verifyAudioRecovery.ts']));
   await step('native and browser storage', () => run('node', ['--import', 'tsx', 'scripts/verifyStorage.ts']));
   await step('persistent records', () => run('node', ['scripts/verifyRecords.mjs']));
-  for (const script of ['verifyFreestyle', 'verifySkillCombat', 'verifyPersonalities', 'verifyMountains', 'verifyProgression', 'verifyGhosts', 'verifyPractice', 'verifyNaturalRaceDriver', 'verifyBoost', 'verifyTreeStrikes', 'verifyStagger', 'verifyShove', 'verifyStrike', 'verifyPickups', 'verifyGrudges', 'verifyPowder', 'verifyIce', 'verifyChute', 'verifyFeel', 'verifySteerZones', 'verifyFlames']) {
+  for (const script of ['verifyBigAir', 'verifyFreestyle', 'verifySkillCombat', 'verifyPersonalities', 'verifyMountains', 'verifyProgression', 'verifyGhosts', 'verifyPractice', 'verifyNaturalRaceDriver', 'verifyBoost', 'verifyTreeStrikes', 'verifyStagger', 'verifyShove', 'verifyStrike', 'verifyPickups', 'verifyGrudges', 'verifyPowder', 'verifyIce', 'verifyChute', 'verifyFeel', 'verifySteerZones', 'verifyFlames']) {
     await step(script, () => run('node', ['--import', 'tsx', `scripts/${script}.ts`]));
   }
   await step('course solvability', () => run('npm', ['run', 'verify:solvability']));

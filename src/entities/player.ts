@@ -266,7 +266,7 @@ export class Player implements Collidable {
    * or crest trick launch; a normal jump is ~600ms. No-op while airborne (no
    * double-jump) or frozen by a run-ending wipeout.
    */
-  jump(extended: boolean, voluntary = true): void {
+  jump(extended: boolean, voluntary = true, bigAir = false): void {
     if (this.airborne || this.wipedOut || this.tumbling) {
       return;
     }
@@ -286,7 +286,7 @@ export class Player implements Collidable {
     this.airborne = true;
     this.jumpElapsedMs = 0;
     this.extendedJump = extended;
-    this.jumpAirtimeMs = extended ? JUMP_AIRTIME_EXTENDED_MS : JUMP_AIRTIME_MS;
+    this.jumpAirtimeMs = extended ? (bigAir ? 1650 : JUMP_AIRTIME_EXTENDED_MS) : JUMP_AIRTIME_MS;
   }
 
   /** Starts an attack swing: steering and jump are locked for its duration. */

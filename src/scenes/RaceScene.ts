@@ -1,3 +1,5 @@
+import { AirRun, AIR_GATES, AIR_FINISH, CUTS, buildAirCourse, onStrip } from '../practice/bigAir';
+import { drawStrip, drawFlurry, celebrate } from '../render/alpine';
 import { layDownhill, gradeAt, sightGrade } from '../track/descent';
 import { setViewGrade } from '../render/project';
 import { Slipstream } from '../entities/freestyle';
@@ -181,8 +183,12 @@ export class RaceScene extends Phaser.Scene {
   private practiceLesson = 0;
   private park = false;
   private parkBest = 0;
+  private airBest = 0;
+  private air: AirRun | null = null;
+  private flurry!: Phaser.GameObjects.Graphics;
+  private get gates(): Obstacle[] { return this.air ? AIR_GATES : this.obstacles; }
   private get parkFinish(): number {
-    return this.obstacles[this.obstacles.length - 1].z + PARK_RUNOUT;
+    return this.air ? AIR_FINISH * SEGMENT_LENGTH : this.obstacles[this.obstacles.length - 1].z + PARK_RUNOUT;
   }
   private practiceObjective: PracticeObjectives | null = null;
   private practiceFeedback = '';
@@ -253,6 +259,7 @@ export class RaceScene extends Phaser.Scene {
     this.options = normalizeRaceOptions(data?.mode && data.runId ? data as RaceOptions : { ...createQuickRace(this.seed), ...data, seed: this.seed });
     this.practiceLesson = Math.max(0, Math.min(PRACTICE_LESSON_COUNT - 1, data?.practiceLesson ?? 0));
     this.park = this.options.mode === 'practice' && !!this.options.trickPark && !this.options.dailyDate;
+    this.air = this.park && this.options.bigAir ? new AirRun() : null;
     this.practiceObjective = !this.park && this.options.mode === 'practice' && !this.options.dailyDate ? new PracticeObjectives(this.practiceLesson) : null;
     this.practiceFeedback = data?.practiceFeedback ??
       (isTouchLayout(this) ? PRACTICE_LESSONS[this.practiceLesson].touchHint : undefined) ?? PRACTICE_LESSONS[this.practiceLesson].hint;
@@ -307,13 +314,16 @@ export class RaceScene extends Phaser.Scene {
     this.draft = new Slipstream();
     this.skillArt = this.add.graphics().setDepth(DEPTH.SHADOW + 2);
     this.registerWorld(this.skillArt);
+    this.flurry = this.add.graphics().setDepth(DEPTH.VFX - 3);
+    this.registerWorld(this.flurry);
     if (this.park || this.practiceObjective) this.configurePractice();
     this.combat = new CombatSystem(this.player, this.aiRiders, this.obstacles);
     // Steering no longer intercepts into combat — it always steers. Attacking
     // is its own key, polled in `update`.
     this.playerInput = bindPlayerInput(this, this.player, () => {
-      const parkLaunch = this.park && parkTarget(this.player, this.obstacles)?.launch;
-      this.player.jump(parkLaunch || isMogulLaunchAvailable(this.player, this.obstacles));
+      const parkLaunch = this.park && parkTarget(this.player, this.gates)?.launch;
+      const extended = this.air ? !!parkLaunch : parkLaunch || isMogulLaunchAvailable(this.player, this.obstacles);
+      this.player.jump(extended, true, !!this.air);
     });
 
     this.targetMarker = this.add.graphics();
@@ -488,7 +498,9 @@ export class RaceScene extends Phaser.Scene {
     this.frameCues = [];
     this.frameThrows = [];
     // Slow motion scales how fast real time feeds the 60 Hz clock; a step itself is untouched.
-    this.fixedClock.advance(delta * this.juice.timeScale(delta, this.simulationHitStopMs > 0), (step) => {
+    const finale = this.air && this.player.worldZ > AIR_GATES[5].z - 1600 &&
+      this.player.extendedJump && this.player.airborne && !this.reducedMotion;
+    this.fixedClock.advance(delta * (finale ? 0.6 : 1) * this.juice.timeScale(delta, this.simulationHitStopMs > 0), (step) => {
       if (this.raceOver || this.paused || this.practiceComplete) return false;
       this.simulate(step, inputFrameElapsedMs);
       return !this.raceOver && !this.paused && !this.practiceComplete;
@@ -508,7 +520,7 @@ export class RaceScene extends Phaser.Scene {
     // Let the board lead the lens into turns. Bound the lag so a sudden
     // shove cannot take the next lane out of view.
     const boardX = this.player.worldX;
-    const chase = this.reducedMotion || this.park || this.practiceObjective ? 1 : 1 - Math.exp(-delta / 78);
+    const chase = this.reducedMotion || (this.park && !this.air) || this.practiceObjective ? 1 : 1 - Math.exp(-delta / 78);
     this.followX += (boardX - this.followX) * chase;
     this.followX = Phaser.Math.Clamp(this.followX, boardX - 245, boardX + 245);
     const camX = this.followX;
@@ -562,10 +574,13 @@ export class RaceScene extends Phaser.Scene {
     this.renderGhost(camX, camY, camZ, result.drawnSegments);
     this.updatePlayerSprite(camX, camY, camZ, result.drawnSegments);
     this.skillArt.clear();
+    const storm = this.track[0].grade !== undefined
+      ? drawFlurry(this.flurry, this.elapsedRaceMs, this.player.worldZ, this.reducedMotion) : 0;
     this.drawBoardTrack(camX, camY, camZ, result.drawnSegments);
     if (this.park) {
-      const target = parkTarget(this.player, this.obstacles);
-      for (const jump of this.obstacles) {
+      const target = parkTarget(this.player, this.gates);
+      if (this.air) drawStrip(this.skillArt, this.track, result.drawnSegments, { x: camX, y: camY, z: camZ });
+      for (const jump of this.gates) {
         if (jump.z < this.player.worldZ) continue;
         const point = projectEntity(obstacleLaneFraction(jump), jump.z, this.track, result.drawnSegments,
           { x: camX, y: camY, z: camZ });
@@ -579,7 +594,7 @@ export class RaceScene extends Phaser.Scene {
       if (front) drawWake(this.skillArt, front, this.playerSprite, this.draft.active,
         this.reducedMotion ? 0 : (this.elapsedRaceMs % 400) / 400);
     }
-    if (this.player.airborne && this.player.grab && !this.player.hitReacting) {
+    if (this.player.airborne && this.player.grab && !this.player.hitReacting && !this.air?.spinStart) {
       drawGrab(this.skillArt, this.playerSprite, this.player.timing === 'perfect',
         this.reducedMotion ? 0 : this.player.jumpProgress);
     }
@@ -609,7 +624,7 @@ export class RaceScene extends Phaser.Scene {
       this.playerSprite.setTint(this.flames.riderTint);
     }
     this.updateHud();
-    this.audio.ride(this.player.speed / MAX_SPEED, this.player.airborne, this.player.leanDirection !== 0, this.boost.active, this.playerSurface);
+    this.audio.ride(this.player.speed / MAX_SPEED, this.player.airborne, this.player.leanDirection !== 0, this.boost.active, this.playerSurface, storm);
 
   }
 
@@ -623,7 +638,8 @@ export class RaceScene extends Phaser.Scene {
     if (this.park) {
       this.aiRiders.length = this.aiCollisions.length = 0;
       this.player.speed = MAX_SPEED;
-      this.obstacles.push(...parkJumps());
+      this.obstacles.push(...(this.air ? buildAirCourse(this.track) : parkJumps()));
+      if (this.air) this.finishSegment = this.track[AIR_FINISH];
       return;
     }
     const personality = (['bully', 'line-defender', 'daredevil', 'bully'] as const)[this.practiceLesson];
@@ -704,19 +720,21 @@ export class RaceScene extends Phaser.Scene {
     this.audio.ride(0);
     const before = new Set(this.children.list);
     this.add.rectangle(480, 270, 960, 540, UI.panel, this.park ? 1 : 0.96).setDepth(12000);
-    const perfect = this.scoreTracker.perfectGrabs;
-    const score = this.scoreTracker.runningScore;
+    const perfect = this.air?.perfect ?? this.scoreTracker.perfectGrabs;
+    const score = this.scoreTracker.runningScore + (this.air?.bonus ?? 0);
     if (this.park) {
-      this.parkBest = Math.max(score, this.parkBest);
+      if (this.air) this.airBest = Math.max(score, this.airBest);
+      else this.parkBest = Math.max(score, this.parkBest);
       drawParkBadge(this.add.graphics(), perfect);
     }
-    menuText(this, 480, 137, this.park ? 'TRICK PARK  /  ' + parkMedal(perfect) : 'READY FOR THE CIRCUIT', 34, UI.accentGood, true).setOrigin(0.5).setDepth(12001);
-    menuText(this, 480, 212, this.park ? `${perfect} / 6 PERFECT GRABS     ·     ${score} POINTS     ·     SESSION BEST ${this.parkBest}` : 'Read the bully. Pass the defender. Fly with the daredevil. Shove them into the rocks.', 18, UI.inkHigh, true).setOrigin(0.5).setDepth(12001);
-    menuText(this, 480, 254, this.park ? 'Perfect grabs earn medals.   1 Bronze   /   3 Silver   /   5 Gold   /   6 Diamond' : 'Practice complete · No scores or records were changed.', 14, UI.inkMid).setOrigin(0.5).setDepth(12001);
+    menuText(this, 480, 137, this.park ? (this.air ? 'BIG AIR  /  ' : 'TRICK PARK  /  ') + parkMedal(perfect) : 'READY FOR THE CIRCUIT', 34, UI.accentGood, true).setOrigin(0.5).setDepth(12001);
+    menuText(this, 480, 212, this.park ? `${perfect} / 6 PERFECT GRABS     ·     ${score} POINTS     ·     SESSION BEST ${this.air ? this.airBest : this.parkBest}` : 'Read the bully. Pass the defender. Fly with the daredevil. Shove them into the rocks.', 18, UI.inkHigh, true).setOrigin(0.5).setDepth(12001);
+    menuText(this, 480, 254, this.air ? `${this.air.spins} SPINS    /    ${this.air.cuts} CLEAN CUTS    /    BEST COMBO ×${this.air.bestCombo}    /    ${(this.elapsedRaceMs / 1000).toFixed(2)}s` : this.park ? 'Perfect grabs earn medals.   1 Bronze   /   3 Silver   /   5 Gold   /   6 Diamond' : 'Practice complete · No scores or records were changed.', 14, UI.inkMid).setOrigin(0.5).setDepth(12001);
     const replay = () => this.scene.restart({ ...this.options, practiceLesson: 0 });
     const lodge = () => this.scene.start('TitleScene');
     menuButton(this, 180, 326, 285, this.park ? 'RIDE AGAIN' : 'PRACTICE AGAIN', 'ENTER', replay, true);
     menuButton(this, 495, 326, 285, 'BASE CAMP', 'ESC', lodge);
+    if (this.park && perfect >= 3) celebrate(this, this.reducedMotion);
     const added = this.children.list.filter(obj => !before.has(obj));
     for (const obj of added) { if ('setDepth' in obj) (obj as unknown as Phaser.GameObjects.Components.Depth).setDepth(12001); }
     this.cameras.main.ignore(added);
@@ -744,6 +762,7 @@ export class RaceScene extends Phaser.Scene {
     const strike = this.playerInput.strikeJustPressed();
     const canGrab = this.player.airborne && !this.combat.counterReady;
     if (canGrab && (hit || strike)) {
+      this.air?.press(this.player);
       this.player.tryGrab(this.playerInput.heldDirection());
     } else if (hit) {
       // A melee target in reach always wins; the snowball is only thrown when
@@ -759,7 +778,10 @@ export class RaceScene extends Phaser.Scene {
     }
 
     const prevZ = this.player.worldZ;
-    const surface = surfaceAtZ(this.track, this.player.worldZ);
+    const wasAirborne = this.player.airborne;
+    const cut = this.air && CUTS.find(c => prevZ >= c.start * SEGMENT_LENGTH && prevZ < c.end * SEGMENT_LENGTH);
+    const surface = cut && onStrip(cut.lane, this.player.laneOffsetFraction)
+      ? undefined : surfaceAtZ(this.track, this.player.worldZ);
     this.player.update(delta, this.boost.active, surface, gradeAt(this.track, prevZ));
     // Sample at simulation rate so turns leave smooth arcs even at low FPS.
     if (this.player.worldZ > prevZ && this.track[0].grade !== undefined) {
@@ -891,6 +913,8 @@ export class RaceScene extends Phaser.Scene {
     }
 
     if (this.park) {
+      const landed = this.air?.tick(prevZ, wasAirborne, this.player);
+      if (landed) this.hud.showMessage(landed, UI.accentGood);
       if (this.player.worldZ >= this.parkFinish) this.finishPractice();
       return;
     }
@@ -966,20 +990,23 @@ export class RaceScene extends Phaser.Scene {
   }
 
   private updateHud(): void {
-    const gate = this.park ? parkTarget(this.player, this.obstacles) : null;
+    const gate = this.park ? parkTarget(this.player, this.gates) : null;
     const courseLength = (this.park ? this.parkFinish : this.finishSegment?.z ?? COURSE_LENGTH_SEGMENTS * SEGMENT_LENGTH) - PLAYER_START_Z;
     this.hud.update({
+      canSpin: this.air?.canSpin(this.player),
+      fastLine: !!this.air?.approachingCut(this.player.worldZ),
+      airHint: this.air?.hint(this.player, gate?.cue ?? 'RUNOUT'),
       parkCue: this.park ? (this.player.airborne ? 'GRAB AT THE APEX' : gate?.cue ?? 'RUNOUT') : undefined,
       pitch: gradeAt(this.track, this.player.worldZ),
-      sectionName: this.park ? this.scoreTracker.perfectGrabs + ' / 6 PERFECT' : this.practiceObjective ? 'TRAINING SLOPE' : sectionAtZ(this.mountainSections, this.player.worldZ)?.name,
+      sectionName: this.park ? (this.air?.perfect ?? this.scoreTracker.perfectGrabs) + ' / 6 PERFECT' : this.practiceObjective ? 'TRAINING SLOPE' : sectionAtZ(this.mountainSections, this.player.worldZ)?.name,
       surface: this.playerSurface,
-      modeLabel: this.park ? 'TRICK PARK' : this.options.mode === 'daily' ? `DAILY ${this.options.dailyDate} UTC` : this.options.mode === 'cup' ? `CUP · RACE ${(this.options.roundIndex ?? 0) + 1} / 3` : this.practiceObjective ? 'PRACTICE' : this.options.dailyDate ? `${this.options.dailyDate} · PRACTICE` : 'MOUNTAIN RUN',
+      modeLabel: this.air ? 'BIG AIR' : this.park ? 'TRICK PARK' : this.options.mode === 'daily' ? `DAILY ${this.options.dailyDate} UTC` : this.options.mode === 'cup' ? `CUP · RACE ${(this.options.roundIndex ?? 0) + 1} / 3` : this.practiceObjective ? 'PRACTICE' : this.options.dailyDate ? `${this.options.dailyDate} · PRACTICE` : 'MOUNTAIN RUN',
       incomingAttack: this.combat.incomingAttack ? 'WIND UP' : undefined,
       counterReady: this.combat.counterReady,
       ghostSplit: this.ghostSplit,
       practice: this.practiceObjective && this.countdownMs === 0 ? { ...PRACTICE_LESSONS[this.practiceLesson], feedback: this.practiceFeedback } : undefined,
       riderCount: this.aiRiders.length + 1,
-      score: this.scoreTracker.runningScore,
+      score: this.scoreTracker.runningScore + (this.air?.bonus ?? 0),
       speed: this.player.speed / MAX_SPEED,
       position: computePlayerPosition(this.player, this.aiRiders, null),
       elapsedMs: this.elapsedRaceMs,
@@ -1101,7 +1128,7 @@ export class RaceScene extends Phaser.Scene {
       this.track,
       drawnSegments,
       { x: camX, y: camY, z: camZ },
-      this.player.jumpArcHeight * PLAYER_JUMP_HEIGHT_WORLD,
+      this.player.jumpArcHeight * PLAYER_JUMP_HEIGHT_WORLD * (this.air && this.player.extendedJump ? 1.55 : 1),
       true
     );
     if (!projected) {
@@ -1120,8 +1147,13 @@ export class RaceScene extends Phaser.Scene {
     const targetAngle = this.player.tumbling ? Math.sin(this.elapsedRaceMs / 90) * 32
       : this.player.hitReacting ? -11 : this.player.swinging ? 8
       : this.player.airborne ? Math.sin(this.elapsedRaceMs / 180) * 5 : lean * 7;
-    this.playerSprite.setAngle(Phaser.Math.Linear(this.playerSprite.angle, targetAngle, 0.28));
-    this.playerSprite.setPosition(projected.screenX + stumbleShimmy, projected.screenY);
+    const spin = !this.reducedMotion && this.air?.spinStart ? this.air.rotation(this.player.jumpProgress) : 0;
+    // Keep the centre of mass on the arc while rotating around the tucked torso.
+    const radius = spin ? this.playerSprite.displayHeight * 0.45 : 0;
+    const radians = spin * Math.PI / 180;
+    this.playerSprite.setAngle(spin || Phaser.Math.Linear(this.playerSprite.angle, targetAngle, 0.28));
+    this.playerSprite.setPosition(projected.screenX + stumbleShimmy - radius * Math.sin(radians),
+      projected.screenY + radius * (Math.cos(radians) - 1));
 
     // The shadow tracks the ROAD, not the sprite — projected again at zero
     // height. The growing gap between rider and shadow is what makes a jump
