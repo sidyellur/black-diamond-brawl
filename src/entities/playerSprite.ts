@@ -27,8 +27,8 @@ export function getSelectedPlayerTexture(scene: Phaser.Scene): string {
 
 
 /**
- * Frame layout: seven high-resolution frames in a single row, left to
- * right — lean-left, center, lean-right, jump, tumble, hit, swing. AI rivals reuse this
+ * Frame layout: nine high-resolution frames in a single row, left to
+ * right — lean-left, center, lean-right, jump, tumble, hit, swing, indy, tail. AI rivals reuse this
  * exact layout with a different palette, so any edit here must stay
  * additive/positional.
  *
@@ -48,7 +48,7 @@ export const PLAYER_FRAMES = {
   SWING: 'swing'
 } as const;
 
-const FRAME_ORDER: RiderPose[] = ['lean-left', 'center', 'lean-right', 'jump', 'tumble', 'hit', 'swing'];
+const FRAME_ORDER: RiderPose[] = ['lean-left', 'center', 'lean-right', 'jump', 'tumble', 'hit', 'swing', 'indy', 'tail'];
 
 /** Builds the player's sheet. Called once from BootScene; no-ops if present. */
 export function generatePlayerSpriteSheet(scene: Phaser.Scene): void {

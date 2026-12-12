@@ -102,7 +102,7 @@ export class ResultScene extends Phaser.Scene {
     this.addBreakdown(b);
     const advice = !b.finished ? 'The first tree is a heavy crash; the second ends your run, even in the air. Jump rocks; carve around trees.'
       : b.combatHitCount === 0 ? 'Find the amber target and press F or K. Deliberate hits score 250 points.'
-      : b.trickJumpCount === 0 ? 'Jump at a mogul or ride a crest at speed to launch a scoring trick.'
+      : b.trickJumpCount === 0 ? 'Grab at the apex over a rock or mogul for extra points.'
       : 'Same mountain. A faster line. A bigger score. Your record is waiting.';
     const unlockNames = (data.awards?.newUnlocks ?? []).map(id => COSMETICS.find(item => item.id === id)?.name ?? id);
     const news = [data.cup?.status === 'complete' ? data.cup.medal ? `${data.cup.medal.toUpperCase()} CUP MEDAL` : 'CUP COMPLETE' : '', data.ghostSaved ? 'NEW FASTEST GHOST SAVED' : '', unlockNames.length ? `UNLOCKED: ${unlockNames.join(' + ')}` : ''].filter(Boolean).join('  ·  ');
@@ -144,7 +144,7 @@ export class ResultScene extends Phaser.Scene {
       { label: 'Body checks', count: String(b.brushCount), points: b.brushPoints, color: UI.inkMid },
       { label: 'Shoves', count: String(b.pushCount ?? 0), points: b.pushPoints ?? 0, color: UI.accentBad },
       { label: 'Near misses', count: String(b.nearMissCount), points: b.nearMissPoints, color: UI.accentInfo },
-      { label: 'Trick jumps', count: String(b.trickJumpCount), points: b.trickJumpPoints, color: UI.accentWarn },
+      { label: b.perfectGrabs ? 'Tricks · ' + b.perfectGrabs + ' perfect' : 'Trick jumps', count: String(b.trickJumpCount), points: b.trickJumpPoints, color: UI.accentWarn },
       { label: 'Flow chain', count: `${b.maxChain ?? 0} BEST`, points: b.chainBonusPoints ?? 0, color: UI.accentWarn },
       { label: 'Crossing the finish', count: b.finished ? 'DONE' : 'DNF', points: b.completionBonus, color: UI.accentGood },
       { label: 'Under-par time', count: b.finished ? formatTime(b.finishTimeSeconds) : '—', points: b.timeBonus, color: UI.accentGood },

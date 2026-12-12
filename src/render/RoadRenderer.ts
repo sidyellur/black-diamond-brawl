@@ -15,7 +15,7 @@ const SNOW_LIGHT = SNOW.packed;
 const SNOW_DARK = SNOW.packedAlt;
 
 const OFF_PISTE_LIGHT = SNOW.offPiste;
-const OFF_PISTE_DARK = SNOW.offPisteAlt;
+
 
 // A sculpted shoulder, with sparse marker poles instead of a highway curb.
 const EDGE_WIDTH_RATIO = 1.012;
@@ -401,6 +401,20 @@ export class RoadRenderer {
         }
       }
 
+      // Broken bands of reflected sunlight stay fixed to the packed snow.
+      if (!powder && !ice && i < 27) {
+        const light = this.graphics;
+        for (let k = 0; k < 6; k++) {
+          const v = hash01(segIndex, k);
+          const w = near.screenW + (far.screenW - near.screenW) * v;
+          const u = hash01(segIndex, k + 9) - 0.5;
+          const x = near.screenX + (far.screenX - near.screenX) * v + w * (u - 0.34);
+          const y = near.screenY + (far.screenY - near.screenY) * v;
+          light.fillStyle(k % 2 ? 0xb6d8ef : 0xffffff, (0.5 - Math.abs(u)) * 0.5);
+          light.fillTriangle(x, y, x + w * 0.21, y - 1, x + w * 0.08, y + w * 0.009);
+        }
+      }
+
       // Groomer corduroy — the parallel ridges a piste basher leaves. Drawn
       // only for the nearest segments: beyond that the lines fall below a
       // pixel and turn into shimmer, and drawing them the whole way would add
@@ -581,8 +595,8 @@ export class RoadRenderer {
           const colors = this.shades[(themeIndex * DRAW_DISTANCE + i) * SURFACE_BANDS + band];
           const variation = band / (SURFACE_BANDS - 1);
           colors.snow = mix(mix(SNOW_LIGHT, SNOW_DARK, variation * 0.32), fogColor, fog);
-          colors.offPiste = mix(mix(offPiste, OFF_PISTE_DARK, variation * 0.42), fogColor, fog);
-          colors.bankLit = mix(SNOW.packed, fogColor, fog);
+          colors.offPiste = mix(mix(offPiste, 0x729abf, 0.23 + variation * 0.24), fogColor, fog);
+          colors.bankLit = mix(0xfffef4, fogColor, fog);
           colors.bankShadow = mix(SNOW.shadow, fogColor, fog);
           colors.terrain = mix(terrain, fogColor, fog);
           colors.seam = mix(colors.snow, SNOW.shadow, 0.22 * Math.max(0, 1 - i / 42));

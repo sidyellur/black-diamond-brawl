@@ -1,4 +1,5 @@
 import {
+  COLLISION_LANE_FRACTION,
   JUMP_AIRTIME_EXTENDED_MS,
   JUMP_AIRTIME_MS,
   MAX_SPEED,
@@ -11,7 +12,7 @@ import {
 import { AIRider } from './aiRider';
 import { CollisionSystem } from './collision';
 import { CombatSystem } from './combat';
-import { Obstacle } from './obstacle';
+import { Obstacle, obstacleLaneFraction } from './obstacle';
 import type { GrudgeTracker } from '../progression/grudge';
 import { Player } from './player';
 import type { Surface } from '../track/segment';
@@ -32,6 +33,7 @@ export interface ScoreBreakdown {
   pushPoints: number;
   nearMissCount: number;
   nearMissPoints: number;
+  perfectGrabs?: number;
   trickJumpCount: number;
   trickJumpPoints: number;
   /** Sum of the event categories above — the running total shown live on
@@ -69,7 +71,7 @@ const POSITION_BONUS_BY_PLACE: Record<number, number> = {
  *    its world-Z crosses the player's — never a continuous per-frame check,
  *    so a dense obstacle row or a rival lingering nearby can't re-trigger it.
  *  - Trick-jump points are awarded once per landing, on the airborne→grounded
- *    transition, only when that jump was an extended (mogul/crest) launch.
+ *    transition, for extended launches and grabs over rocks or moguls.
  */
 export interface ScoreEvent {
   label: string;
@@ -97,6 +99,10 @@ export class ScoreTracker {
    *  segment's surface. */
   private surface: Surface | undefined;
   private trickJumpCount = 0;
+  private clearedFeature = false;
+  private interrupted = false;
+  landingBoost = 0;
+  perfectGrabs = 0;
   private trickJumpPoints = 0;
   private eventPoints = 0;
 
@@ -137,6 +143,8 @@ export class ScoreTracker {
 
   update(deltaMs = 1000 / 60, surface?: Surface): void {
     this.feedback.length = 0;
+    this.landingBoost = 0;
+    if (this.player.airborne && !this.cleanRiding) this.interrupted = true;
     this.surface = surface;
     this.chainMs = Math.max(0, this.chainMs - deltaMs);
     if (this.chainMs === 0 || !this.cleanRiding) {
@@ -207,6 +215,10 @@ export class ScoreTracker {
         continue;
       }
       this.evaluatedObstacles.add(obstacle); // evaluated now, regardless of outcome below
+      if (this.player.airborne && obstacle.kind !== 'tree' && !this.playerCollisions.wasHit(obstacle) &&
+          Math.abs(obstacleLaneFraction(obstacle) - this.player.laneOffsetFraction) <= COLLISION_LANE_FRACTION) {
+        this.clearedFeature = true;
+      }
       if (!speedOk) {
         continue;
       }
@@ -282,27 +294,32 @@ export class ScoreTracker {
     this.award('near', onIce ? 'CLOSE CALL · ICE x2' : 'CLOSE CALL', points);
   }
 
-  /**
-   * Trick jump = 150 base, +50 per extra 0.25s of airtime beyond a normal
-   * jump's ~600ms (§4.7) — only extended (mogul/crest) launches qualify.
-   * Excludes `wipedOut`: a tree hits even mid-air (§4.4), and
-   * `Player.crashIntoTree()` sets `airborne = false` as part of latching the
-   * wipeout — without this guard, a mid-air tree crash during an extended
-   * jump would trip the exact same airborne→grounded transition and get
-   * scored as a landed trick instead of a run-ending crash.
-   */
+  /** A flat jump can teach timing, but cannot farm score or extend Flow.
+   * Big air still pays the original stomp bonus without a grab. */
   private checkTrickJumpLanding(): void {
-    const airborne = this.player.airborne;
-    // Landing onto a rock/mogul or into recoil is a crash, not a stomp.
-    if (this.previousAirborne && !airborne && this.player.extendedJump && this.cleanRiding) {
-      this.trickJumpCount++;
-      const extraAirtimeMs = Math.max(0, JUMP_AIRTIME_EXTENDED_MS - JUMP_AIRTIME_MS);
-      const extraQuarterSeconds = Math.floor(extraAirtimeMs / 250);
-      const points = POINTS.TRICK_JUMP + extraQuarterSeconds * POINTS.TRICK_JUMP_EXTRA_PER_QUARTER_SECOND;
-      this.trickJumpPoints += points;
-      this.award('trick', 'STOMPED IT', points);
+    const p = this.player;
+    if (this.previousAirborne && !p.airborne) {
+      const grab = this.interrupted ? null : p.grab;
+      if (this.cleanRiding && (p.extendedJump || (grab && this.clearedFeature))) {
+        const extra = Math.floor((JUMP_AIRTIME_EXTENDED_MS - JUMP_AIRTIME_MS) / 250);
+        let points = p.extendedJump ? POINTS.TRICK_JUMP + extra * POINTS.TRICK_JUMP_EXTRA_PER_QUARTER_SECOND : 0;
+        let label = 'STOMPED IT';
+        if (grab) {
+          const perfect = p.timing === 'perfect';
+          if (perfect) this.perfectGrabs++;
+          points += perfect ? 200 : 100;
+          this.landingBoost = perfect ? 15 : 5;
+          label = (perfect ? 'PERFECT ' : '') + grab.toUpperCase() + ' GRAB';
+        }
+        this.trickJumpCount++;
+        this.trickJumpPoints += points;
+        this.award('trick', label, points);
+      } else if (this.cleanRiding && grab && p.timing === 'perfect') {
+        this.landingBoost = 5;
+      }
+      this.clearedFeature = this.interrupted = false;
     }
-    this.previousAirborne = airborne;
+    this.previousAirborne = p.airborne;
   }
 
   /**
@@ -336,6 +353,7 @@ export class ScoreTracker {
       pushPoints: this.pushCount * POINTS.PUSH,
       nearMissCount: this.nearMissCount,
       nearMissPoints: this.nearMissPointsTotal,
+      perfectGrabs: this.perfectGrabs,
       trickJumpCount: this.trickJumpCount,
       trickJumpPoints: this.trickJumpPoints,
       eventTotal,

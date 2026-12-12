@@ -1,3 +1,4 @@
+import { PERFECT_RADIUS, type Grab, type Timing } from '../entities/freestyle';
 import Phaser from 'phaser';
 import { BOOST_MAX, BOOST_MIN_TO_START, SCREEN_H, SCREEN_W, TOUCH_BUTTON, TOUCH_STEER } from '../config';
 import { UI } from '../render/palette';
@@ -38,6 +39,11 @@ export interface HudState {
   targetAdvantage: boolean;
   boost?: { value: number; active: boolean; ready: boolean };
   airborne: boolean;
+  drafting?: boolean;
+  parkCue?: string;
+  grab?: Grab | null;
+  timing?: Timing | null;
+  jumpProgress?: number;
   recovering: boolean;
   /** Trees hit this race; 1 shows the LAST CHANCE tag. */
   treeStrikes?: number;
@@ -125,7 +131,7 @@ export class RaceHud {
   private readonly touch: boolean;
   private readonly helpBg: Phaser.GameObjects.Rectangle;
   private strikeLabel: Phaser.GameObjects.Text | null = null;
-  private strikeKind: StrikeKind = 'none';
+  private strikeKind: StrikeKind | 'grab' = 'none';
   private drawStrike: (() => void) | null = null;
   private messageMs = 0;
   private surfaceCueMs = 0;
@@ -164,7 +170,7 @@ export class RaceHud {
     const helpBg = scene.add.rectangle(SCREEN_W / 2, SCREEN_H - 30, 464, 30, UI.panel, 0.88).setDepth(9999);
     this.helpBg = helpBg;
     this.objects.push(helpBg);
-    this.status = this.text(SCREEN_W / 2, 91, '', 13, UI.panel, true).setOrigin(0.5);
+    this.status = this.text(SCREEN_W / 2, 91, '', 13, UI.panel, true).setOrigin(0.5).setStroke('#fff4ef', 3);
     this.chain = this.text(925, 133, '', 17, UI.panel, true).setOrigin(1, 0);
     this.weaponText = this.text(HELD_X + 30, HELD_Y + 7, '', 12, UI.inkHigh, true);
     this.shieldText = this.text(HELD_X + 136, HELD_Y + 7, 'SHIELD', 12, UI.inkHigh, true);
@@ -487,7 +493,7 @@ export class RaceHud {
   }
 
   update(s: HudState): void {
-    this.place.setText(`${s.position}${['', 'ST', 'ND', 'RD', 'TH', 'TH'][s.position]} / ${s.riderCount ?? 5}`);
+    this.place.setText(s.parkCue ? 'PARK' : `${s.position}${['', 'ST', 'ND', 'RD', 'TH', 'TH'][s.position]} / ${s.riderCount ?? 5}`);
     this.clock.setText(formatTime(s.elapsedMs / 1000));
     this.score.setText(Math.round(s.score).toLocaleString('en-US'));
     this.speed.setText(`${Math.round(s.speed * 100)}%  PACE`);
@@ -496,17 +502,24 @@ export class RaceHud {
     this.progress.setText(`${s.modeLabel ?? 'MOUNTAIN RUN'}   ${Math.min(100, Math.floor(s.progress * 100))}%`);
     this.section.setText(s.sectionName ?? '');
     this.split.setText(s.ghostSplit ?? '');
-    this.lessonBg.setVisible(!!s.practice);
+    this.lessonBg.setVisible(!!s.practice && !s.airborne);
+    this.lesson.setVisible(!s.airborne);
     this.lesson.setText(s.practice ? `${s.practice.title}\n${this.touch && s.practice.touchInstruction ? s.practice.touchInstruction : s.practice.instruction}\n${s.practice.feedback}` : '');
     // The strike button's face follows the same intent the press executes.
+    const air = s.airborne && !s.counterReady;
     if (this.strikeLabel) {
-      const kind = s.strike ?? 'none';
-      if (kind !== this.strikeKind) { this.strikeKind = kind; this.strikeLabel.setText(STRIKE_LABELS[kind]); this.drawStrike?.(); }
+      const kind = air ? 'grab' : s.strike ?? 'none';
+      if (kind !== this.strikeKind) { this.strikeKind = kind; this.strikeLabel.setText(kind === 'grab' ? 'GRAB' : STRIKE_LABELS[kind]); this.drawStrike?.(); }
     }
     // The bar only carries cues the player must act on; with nothing to act on it is hidden.
     const hit = this.touch ? 'TAP HIT' : 'F / K  HIT';
     const shove = this.touch ? 'TAP SHOVE' : 'G / L  SHOVE';
-    const text = s.counterReady ? `${this.touch ? 'TAP HIT' : 'F / K'}  COUNTER NOW!` : s.incomingAttack ? `${s.incomingAttack} · JUMP OR CARVE NOW` : s.recovering ? 'RECOVERING · GET READY TO CARVE' : s.airborne ? ''
+    const grabCue = s.grab ? (s.timing === 'perfect' ? 'PERFECT ' : '') + s.grab.toUpperCase() + ' GRAB'
+      : s.timing ? 'TOO ' + s.timing.toUpperCase()
+      : this.touch ? 'TAP GRAB IN GOLD' : 'F / K   GRAB IN GOLD';
+    const text = air && !s.incomingAttack ? grabCue : s.counterReady ? `${this.touch ? 'TAP HIT' : 'F / K'}  COUNTER NOW!` : s.incomingAttack ? `${s.incomingAttack} · JUMP OR CARVE NOW` : s.recovering ? 'RECOVERING · GET READY TO CARVE' : s.airborne ? ''
+      : s.parkCue === 'RUNOUT' ? 'LINE COMPLETE'
+      : s.parkCue ? (s.parkCue === 'JUMP NOW' ? (this.touch ? 'TAP JUMP' : 'SPACE  /  W    JUMP NOW') : 'AIM BETWEEN FLAGS   ·   JUMP ON GREEN')
       : s.push && s.pushHazard ? `${shove} · ${s.pushHazard === 'tree' ? 'TREE' : 'ROCK'} AHEAD !`
       : s.target && s.attackCooldown <= 0 ? (this.touch ? (s.targetAdvantage ? 'TAP HIT' : 'FASTER RIVAL · HIT WILL LOSE') : s.targetAdvantage ? `${hit} · ${shove}` : `FASTER RIVAL · ${shove} ALWAYS LANDS`)
       // A shove with no hazard is a keyboard-only action (the touch button never fires it).
@@ -517,8 +530,8 @@ export class RaceHud {
     this.attack.setText(text);
     this.attack.setVisible(text !== '');
     this.helpBg.setVisible(text !== '');
-    this.attack.setColor(hex(s.counterReady ? UI.accentGood : s.incomingAttack ? UI.accentBad : s.push && s.pushHazard ? UI.accentBad : s.target ? (s.targetAdvantage ? UI.accentWarn : UI.accentBad) : s.throwTarget ? UI.accentInfo : UI.inkMid));
-    this.status.setText(s.practice ? 'PRACTICE · NO RECORDS OR CUP POINTS' : s.elapsedMs < 6500 ? 'HOLD TO CARVE  ·  JUMP ROCKS  ·  DODGE TREES  ·  HIT RIVALS' : s.progress > 0.9 ? 'FINAL STRETCH · BRING IT HOME' : '');
+    this.attack.setColor(hex(s.parkCue === 'JUMP NOW' ? UI.accentGood : air && !s.incomingAttack ? (s.grab ? UI.accentGood : UI.accentWarn) : s.counterReady ? UI.accentGood : s.incomingAttack ? UI.accentBad : s.push && s.pushHazard ? UI.accentBad : s.target ? (s.targetAdvantage ? UI.accentWarn : UI.accentBad) : s.throwTarget ? UI.accentInfo : UI.inkMid));
+    this.status.setText(s.parkCue && s.airborne && s.grab === 'indy' ? 'HOLD A DIRECTION FOR A TAIL GRAB' : s.parkCue ? '6 JUMPS   ·   ' + s.parkCue : s.drafting ? 'SLIPSTREAM  ·  CHARGING BOOST' : s.practice ? 'PRACTICE · NO RECORDS OR CUP POINTS' : s.elapsedMs < 6500 ? 'HOLD TO CARVE  ·  JUMP ROCKS  ·  DODGE TREES  ·  HIT RIVALS' : s.progress > 0.9 ? 'FINAL STRETCH · BRING IT HOME' : '');
     this.chain.setText(s.chain >= 2 ? `${s.chain} EVENT FLOW` : '');
     const g = this.graphics.clear();
     const x = 234, y = 51, w = 482;
@@ -537,6 +550,15 @@ export class RaceHud {
       g.fillStyle(UI.accentWarn).fillRect(805, 157, 120 * s.chainRemaining, 4);
     }
     this.drawBoost(g, s.boost);
+    if (air && !s.incomingAttack && !s.timing) {
+      const left = SCREEN_W / 2 - 96, y = SCREEN_H - 51;
+      g.fillStyle(UI.panel, 0.94).fillRoundedRect(left - 5, y - 5, 202, 16, 4);
+      g.fillStyle(UI.panelEdge).fillRect(left, y, 192, 6);
+      g.fillStyle(UI.accentInfo).fillRect(left + 192 * 0.2, y, 192 * 0.6, 6);
+      g.fillStyle(UI.accentWarn).fillRect(left + 192 * (0.5 - PERFECT_RADIUS), y, 384 * PERFECT_RADIUS, 6);
+      const cursor = left + 192 * (s.jumpProgress ?? 0);
+      g.fillStyle(UI.inkHigh).fillTriangle(cursor - 6, y - 8, cursor + 6, y - 8, cursor, y + 6);
+    }
     const lastChance = (s.treeStrikes ?? 0) > 0;
     this.lastChance.setVisible(lastChance);
     if (lastChance) this.drawLastChance(g);

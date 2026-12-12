@@ -72,7 +72,7 @@ try {
   check('completion ignores the hidden pause retry shortcut', await page.evaluate(() => window.__game.scene.getScene('RaceScene').practiceComplete));
   await tap(480,375);
   check('completion blank space cannot activate hidden pause buttons', await page.evaluate(() => window.__game.scene.isActive('RaceScene') && window.__game.scene.getScene('RaceScene').practiceComplete));
-  check('practice does not write PBs, ghosts or career', await page.evaluate(() => !localStorage.getItem('black-diamond-brawl:records:v2') && !localStorage.getItem('black-diamond-brawl:ghosts:v1') && !localStorage.getItem('black-diamond-brawl:career:v1')));
+  check('practice does not write PBs, ghosts or career', await page.evaluate(() => !localStorage.getItem('black-diamond-brawl:records:v3') && !localStorage.getItem('black-diamond-brawl:ghosts:v2') && !localStorage.getItem('black-diamond-brawl:career:v1')));
   await page.keyboard.press('Enter'); await ready();
   check('practice can be replayed from its first lesson', await page.evaluate(() => window.__game.scene.getScene('RaceScene').practiceLesson===0));
   await page.keyboard.press('Escape'); await tap(480,375); await scene('TitleScene');
