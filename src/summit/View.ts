@@ -3,9 +3,13 @@ import { Boarder } from './Boarder';
 import { Forest } from './Forest';
 import { Horizon } from './Horizon';
 import { Snow } from './Snow';
+import { Rails } from './Rails';
+import { Landmarks } from './Landmarks';
+import { flightPitch } from './Flight';
+import { windup } from './Rivals';
 import { Tracks } from './Tracks';
-import { center, clamp, elevation, height, LENGTH, smooth } from './course';
-import { SummitRun } from './run';
+import { center, clamp, elevation, height, LENGTH, lips, smooth } from './course';
+import type { SummitRun, Racer } from './run';
 import { getCareer } from '../progression/career';
 import { cosmetic } from '../progression/cosmetics';
 
@@ -20,6 +24,14 @@ export class View {
   private readonly horizon = new Horizon();
   private readonly snow = new Snow();
   private readonly tracks = new Tracks();
+  private readonly rails = new Rails();
+  private readonly landmarks = new Landmarks();
+  private ghost?: Boarder;
+  private readonly ghostMaterial = new T.MeshBasicMaterial({
+    color: 0x12d9f7,
+    transparent: true,
+    depthWrite: false
+  });
   private readonly forest: Forest;
   private readonly riders: Boarder[];
   private readonly reduced = matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -36,6 +48,7 @@ export class View {
   private readonly forward = new T.Quaternion();
   private readonly watchPoint = new T.Vector3();
   private compression = 0;
+  private readonly pivot = new T.Vector3();
 
   constructor(canvas: HTMLCanvasElement, run: SummitRun) {
     const gl = canvas.getContext('webgl2', { alpha: false, antialias: true, powerPreference: 'high-performance' });
@@ -46,7 +59,14 @@ export class View {
     this.scene.background = new T.Color(0xcddeec);
     this.scene.fog = new T.Fog(0xcddeec, 62, 226);
     this.forest = new Forest(height, center, run.hazards, LENGTH);
-    this.scene.add(this.horizon.root, this.snow.root, this.forest.root, this.tracks.root);
+    this.scene.add(
+      this.horizon.root,
+      this.snow.root,
+      this.forest.root,
+      this.tracks.root,
+      this.rails.root,
+      this.landmarks.root
+    );
     this.scene.add(new T.HemisphereLight(0xd6e7ff, 0x9cbbdf, 1.88), this.light, this.light.target);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = this.soft ? T.PCFSoftShadowMap : T.PCFShadowMap;
@@ -85,7 +105,18 @@ export class View {
     this.tracks.reset();
   }
 
-  draw(run: SummitRun, dt: number, wind: number, intro: number, finish: number, replay?: number) {
+  private makeGhost() {
+    const ghost = new Boarder(0x22d3ff, 0xf6ffff, true);
+    ghost.root.traverse((part) => {
+      if (part instanceof T.Mesh) {
+        part.castShadow = part.receiveShadow = false;
+        part.material = this.ghostMaterial;
+      }
+    });
+    this.scene.add(ghost.root);
+    return ghost;
+  }
+  draw(run: SummitRun, dt: number, wind: number, intro: number, finish: number, replay?: number, ghost?: Racer) {
     const p = run.player,
       d = p.d,
       cam = this.camera;
@@ -94,16 +125,28 @@ export class View {
     const orbiting = replay !== undefined;
     this.forest.update(d, p.x, orbiting);
     this.snow.update(d, run.passed, orbiting || d >= LENGTH);
-    for (const r of run.racers) {
-      const b = this.riders[r.id],
+    this.rails.update(p, dt, this.reduced);
+    this.landmarks.update(d, wind, this.reduced);
+    let visibleMask = 0;
+    if (this.ghost) this.ghost.root.visible = false;
+    for (const r of ghost ? [...run.racers, ghost] : run.racers) {
+      const echo = ghost === r;
+      if (echo && (r.d < d - 0.7 || r.d > d + 50 || r.finish)) continue;
+      const b = echo ? (this.ghost ??= this.makeGhost()) : this.riders[r.id],
         m = b.root;
       m.visible =
         !r.id ||
-        (r.d > d - (orbiting || finish ? 60 : 2.5) &&
+        (r.d > d - (orbiting || finish ? 60 : 3.45) &&
           r.d < d + 100 &&
-          Math.hypot(r.x - p.x, r.d - d) > 0.85 &&
-          (orbiting || finish > 0 || r.d > d - 0.65 || Math.abs(r.x - p.x) > 1.05));
+          Math.hypot(r.x - p.x, r.d - d, r.y - p.y) > 0.73 &&
+          (orbiting || finish > 0 || r.d > d - 0.75 || Math.abs(r.x - p.x) > 0.85 || p.y - r.y > 1.9));
+      if (echo) {
+        const gap = Math.hypot(r.x - p.x, r.d - d);
+        this.ghostMaterial.opacity = 0.36 * smooth(0.96, 3, gap) * (1 - smooth(35, 50, gap));
+        m.visible = this.ghostMaterial.opacity > 0.02;
+      }
       if (!m.visible) continue;
+      if (!echo) visibleMask |= 1 << r.id;
       const edge = r.edge,
         air = smooth(0, 0.7, r.clearance);
       const yaw = 0.19 - Math.atan2(r.vx, r.speed) * 1.38 - edge * 0.15;
@@ -117,24 +160,54 @@ export class View {
           height(r.x - Math.cos(yaw) * 0.32, r.d - Math.sin(yaw) * 0.32)) /
           0.64
       );
+      const trick = r.freestyle;
+      const grip = r.grab
+        ? air * (r.id ? smooth(0.2, 0.43, r.progress) * (1 - smooth(0.64, 0.95, r.progress)) : trick.grip(r))
+        : 0;
+      const hold = r.id ? 'tail' : trick.poseName(r);
+      const flip = r.air && !this.reduced ? trick.pitch.angle : 0;
+      const curl = Math.sin(Math.PI * Math.abs(flip));
+      const tweak = grip * (this.reduced ? 0.24 : 1);
+      const nose = tweak * (hold === 'nose' ? 0.42 : hold === 'tail' ? -0.41 : hold === 'method' ? -0.23 : 0);
+      const bankAir = tweak * (hold === 'method' ? -0.73 : hold === 'melon' ? -0.29 : hold === 'indy' ? 0.18 : 0);
+      const slope = air ? flightPitch(r) : angle;
+      const kick = r.contact.kick;
       m.position.set(r.x, r.y + 0.047 + 0.03 * Math.abs(edge), -r.d);
       m.rotation.set(
-        angle * (1 - air) + air * (0.24 - 0.55 * r.progress),
-        yaw + (this.reduced ? 0 : r.spin * Math.PI * 2),
-        bank * (1 - air) - edge * (0.25 - air * 0.09) + air * 0.26,
+        angle + (slope - angle) * air + nose + flip * 2 * Math.PI,
+        yaw + (this.reduced ? 0 : r.spin * Math.PI * 2) + 0.22 * kick,
+        bank * (1 - air) - edge * (0.25 - air * 0.12) + bankAir + kick * 0.14,
         'YXZ'
       );
+      if (flip) {
+        // Pitch around the tucked rider's mass, not a point under the bindings.
+        const radius = 0.59 * curl;
+        this.pivot.set(0, radius, 0).applyQuaternion(m.quaternion);
+        m.position.y += radius;
+        m.position.sub(this.pivot);
+      }
+      const slide = r.grind ? smooth(0, 0.115, r.grind.progress) * (1 - smooth(0.87, 1, r.grind.progress)) : 0;
+      if (r.grind) m.rotation.set(angle * (1 - slide), yaw + slide * 1.55, -edge * 0.23, 'YXZ');
+      const ramp = !r.air && !r.grind && lips.find((l) => l.d > r.d && l.d < r.d + 8 && Math.abs(l.x - r.x) < 3.6);
+      const anticipation = ramp ? smooth(8, 2, ramp.d - r.d) * (1 - smooth(0.85, 0, ramp.d - r.d)) : 0;
+      const windupPose = r === run.threat ? 1 - run.warning / windup(r) : 0;
       b.pose({
         time: wind,
         edge,
-        air,
-        load: r.load,
+        air: r.grind ? 0.42 : air,
+        load: Math.max(r.load, windupPose * 0.7),
         tuck: r.tuck,
-        grab: r.grab ? air * smooth(0.1, 0.3, r.progress) * (1 - smooth(0.72, 1, r.progress)) : 0,
+        grab: grip,
+        trick: hold,
+        flip: curl,
+        grind: slide,
+        brace: r.brace ? smooth(0, 0.1, r.air - r.braceAt) : 0,
+        preload: anticipation,
+        recoil: kick,
         speed: run.time ? r.speed : 0,
-        wipe: Math.min(r.stun * 2, 1),
-        swing: r.swing / 0.34,
-        swingSide: r.swingSide,
+        wipe: r.contact.quiet ? 0 : Math.min(r.stun * 2, 1),
+        swing: windupPose ? 1 - 0.13 * windupPose : r.swing / 0.34,
+        swingSide: windupPose ? Math.sign(p.x - r.x || 1) : r.swingSide,
         tail: !!r.spinDir
       });
     }
@@ -147,14 +220,16 @@ export class View {
     this.zoom = lerp(this.zoom, this.reduced ? 0 : run.boosting ? 1 : clamp((p.speed - 11) / 29, 0, 0.42), 4);
     this.roll = lerp(this.roll, this.reduced ? 0 : -p.edge * 0.044, 5);
     const orbit = finish * 2.55;
-    const back = (portrait ? 5.65 : 4.3) + this.zoom * 0.48 + intro * 0.32;
+    const flight = smooth(0.1, 4.8, p.clearance);
+    const strike = this.reduced ? 0 : p.contact.kick;
+    const back = (portrait ? 5.65 : 4.3) + this.zoom * 0.48 + intro * 0.32 + flight * 0.64;
     const swing = this.reduced ? 0 : intro * (0.39 + 0.08 * Math.sin(wind * 0.41)) + orbit;
     const dir = (center(d + 22) - center(d)) / 22;
-    const lift = p.clearance * 0.45;
+    const lift = p.clearance * (0.6 + 0.23 * flight) + (p.grind ? Math.max(0, p.y - soil) * 0.65 : 0);
     const stable = elevation(d);
     this.compression = lerp(this.compression, this.reduced ? 0 : p.load, 18);
-    const floor = stable - this.compression * 0.32 + clamp(soil - stable, -0.65, 2) * 0.55;
-    const camX = this.followX + back * Math.sin(swing) - dir * back * 0.46;
+    const floor = stable - this.compression * 0.29 + clamp(soil - stable, -0.65, 2) * 0.55;
+    const camX = this.followX - strike * 0.14 + back * Math.sin(swing) - dir * back * 0.46;
     const camZ = -d + back * Math.cos(swing);
     cam.position.set(
       camX,
@@ -168,10 +243,10 @@ export class View {
     cam.rotation.set(
       this.pitch - 0.058 + intro * 0.078 + smooth(0, 3, p.clearance) * 0.07,
       swing - yaw,
-      this.roll,
+      this.roll - strike * 0.038,
       'YXZ'
     );
-    cam.fov = (portrait ? 70 : 58) + this.zoom * 7;
+    cam.fov = (portrait ? 70 : 58) + this.zoom * 7 + (this.reduced ? 0 : flight * 2.3);
     if (finish > 0 && !this.reduced) {
       this.forward.copy(cam.quaternion);
       cam.lookAt(p.x, p.y + 1.05, -d);
@@ -193,7 +268,7 @@ export class View {
     }
     cam.updateProjectionMatrix();
     this.horizon.update(cam);
-    this.tracks.tick(run.racers, dt, this.renderer.domElement.height, this.reduced);
+    this.tracks.tick(run.racers, dt, this.renderer.domElement.height, this.reduced, visibleMask);
     this.renderer.render(this.scene, cam);
     this.perf = lerp(this.perf, dt, 1.7);
     if (this.perf > 0.034 && run.time > 1 && !p.finish && !orbiting) {

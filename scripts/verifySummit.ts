@@ -114,6 +114,7 @@ function race(seed: number, ride: boolean, record?: Highlights) {
 const reel = new Highlights();
 const winner = race(202, true, reel);
 assert.equal(winner.gateCount, gates.length);
+assert.ok(winner.carving.links > 0 && winner.carvedGates > 0);
 // A stream of blind checks and flat jumps must not outscore a clean line.
 const repeat = new SummitRun(202);
 for (let i = 0; i < 120 / STEP && !repeat.player.finish; i++) {

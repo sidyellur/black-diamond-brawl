@@ -4,6 +4,8 @@ import { SOUNDS, type PlayOptions, type SoundKind } from './effects';
 import { buildMasterChain, type MasterChain } from './graph';
 import { flowLevelFor, MusicSequencer } from './music';
 import { RideLayers, type RideState } from './ride';
+import { RailGrind } from './RailGrind';
+import { SnowLayers, contactSound, type ContactSound } from './SnowAudio';
 import { createNoiseBuffer, Voice } from './voice';
 
 export type { SoundKind, PlayOptions } from './effects';
@@ -28,6 +30,8 @@ export class RaceAudio {
   private musicOn = true;
   private noiseBuffer: AudioBuffer | null = null;
   private rideLayers: RideLayers | null = null;
+  private rail: RailGrind | null = null;
+  private snowLayers: SnowLayers | null = null;
   private music: MusicSequencer | null = null;
   /** The race wants music right now (set by `startMusic`, cleared by `stopMusic` and by backgrounding). */
   private musicWanted = false;
@@ -49,7 +53,7 @@ export class RaceAudio {
   /** True while music notes are actually being scheduled. */
   get musicPlaying(): boolean { return !!this.music?.isRunning; }
   /** Combined level of the wind, board and edge layers; near zero when the ride sound is silent. */
-  get rideLevel(): number { return this.rideLayers?.level ?? 0; }
+  get rideLevel(): number { return (this.rideLayers?.level ?? 0) + (this.snowLayers?.level ?? 0); }
   get isRunning(): boolean { return this.context?.state === 'running'; }
 
   private get masterLevel(): number { return this.muted || !this.active ? 0 : FEEL.MASTER_GAIN; }
@@ -97,6 +101,8 @@ export class RaceAudio {
       this.haltMusic();
       this.musicWanted = false;
       this.rideLayers?.silence(context.currentTime);
+      this.rail?.silence(context.currentTime);
+      this.snowLayers?.silence(context.currentTime);
       this.chain?.master.gain.cancelScheduledValues(context.currentTime);
       this.chain?.master.gain.setValueAtTime(0, context.currentTime);
       if (context.state !== 'closed' && context.state !== 'suspended') void context.suspend().catch(() => {});
@@ -105,6 +111,10 @@ export class RaceAudio {
 
   toggle(): boolean {
     this.muted = !this.muted;
+    if (this.muted && this.context) {
+      this.rail?.silence(this.context.currentTime);
+      this.snowLayers?.silence(this.context.currentTime);
+    }
     if (this.chain && this.context) this.chain.master.gain.setTargetAtTime(this.masterLevel, this.context.currentTime, 0.02);
     setStoredValue(STORAGE_KEYS.muted, this.muted ? '1' : '0');
     this.unlock();
@@ -158,6 +168,7 @@ export class RaceAudio {
   ride(speed01: number, airborne = false, carving = false, boosting = false, surface?: RideState['surface'], storm = 0): void {
     if (!this.active || !this.context || !this.rideLayers) return;
     const now = this.context.currentTime;
+    if (speed01 <= 0) this.snowLayers?.silence(now);
     const state = this.rideState;
     state.speed01 = speed01; state.airborne = airborne; state.carving = carving; state.boosting = boosting; state.surface = surface; state.storm = storm;
     this.rideLayers.set(state, now);
@@ -166,28 +177,76 @@ export class RaceAudio {
     }
   }
 
-  play(kind: SoundKind, options: PlayOptions & { delayMs?: number } = {}): void {
+  /** Summit uses the same wind and music clock but has its own pressure-sensitive board. */
+  snow(speed01: number, edge: number, brake: boolean, powder: boolean, air: boolean, rail: boolean, boosting: boolean): void {
+    const speed = Math.max(0, speed01);
+    this.ride(air ? speed * 1.19 : speed, true, false, boosting, powder ? 'powder' : undefined, air ? 1 : 0);
+    const ctx = this.context;
+    if (!this.active || this.muted || !ctx || !this.chain || !speed || ctx.state !== 'running') return;
+    this.snowLayers ??= new SnowLayers(ctx, this.chain.ride);
+    this.snowLayers.set(air || rail ? 0 : speed, edge, brake, powder, ctx.currentTime);
+  }
+
+  /** Called during a Summit ride and its replay. Classic runs allocate no rail nodes. */
+  grind(speed01: number, balance: number): void {
+    const ctx = this.context;
+    if (!this.active || this.muted || !ctx || !this.chain || !this.noiseBuffer) return;
+    if (speed01 > 0 && ctx.state === 'running') this.rail ??= new RailGrind(ctx, this.noiseBuffer, this.chain.ride);
+    this.rail?.set(ctx.state === 'running' ? speed01 : 0, balance, ctx.currentTime);
+  }
+
+  impact(kind: ContactSound, power: number, pan: number): void {
+    const started = this.emit(pan * 0.76, 0, voice => contactSound(voice, kind, power));
+    if (started && kind === 'check' && power >= 0.72) this.duck(95);
+  }
+
+  play(kind: SoundKind, options: PlayOptions & { delayMs?: number; pan?: number } = {}): void {
+    const started = this.emit(options.pan ?? 0, options.delayMs ?? 0, voice => {
+      voice.level = options.intensity ?? 1;
+      SOUNDS[kind].build(voice, options);
+    });
+    if (started) {
+      this.soundsPlayed++;
+      this.lastSound = kind;
+    }
+  }
+
+  /** Keep every layer of an impact together and disconnect its panner after the last note. */
+  private emit(pan: number, delayMs: number, build: (voice: Voice) => void): boolean {
     const c = this.context;
-    if (!this.active || !c || !this.chain || !this.noiseBuffer || this.muted || c.state !== 'running') return;
-    if (this.effects.size > MAX_EFFECT_SOURCES) return;
-    const voice = new Voice(c, this.chain.sfx, this.noiseBuffer, c.currentTime + (options.delayMs ?? 0) / 1000, Math.random, 0.05, this.effects);
-    voice.level = options.intensity ?? 1;
-    SOUNDS[kind].build(voice, options);
-    voice.seal();
-    this.soundsPlayed++; this.lastSound = kind;
+    if (!this.active || !c || !this.chain || !this.noiseBuffer || this.muted || c.state !== 'running') return false;
+    if (this.effects.size > MAX_EFFECT_SOURCES) return false;
+    const spatial = pan ? c.createStereoPanner?.() : null;
+    if (spatial) {
+      spatial.pan.value = Math.max(-1, Math.min(1, pan));
+      spatial.connect(this.chain.sfx);
+    }
+    const voice = new Voice(c, spatial ?? this.chain.sfx, this.noiseBuffer,
+      c.currentTime + delayMs / 1000, Math.random, 0.05, this.effects);
+    build(voice);
+    voice.seal(spatial ? () => spatial.disconnect() : undefined);
+    return true;
   }
 
   destroy(): void {
     this.stopEffects();
     this.haltMusic();
     this.rideLayers?.dispose();
+    this.rail?.dispose();
+    this.snowLayers?.dispose();
     if (this.context && this.context.state !== 'closed') void this.context.close().catch(() => {});
     this.context = null; this.chain = null; this.noiseBuffer = null;
-    this.rideLayers = null; this.music = null;
+    this.rideLayers = null; this.music = null; this.rail = null; this.snowLayers = null;
   }
 
   /** Pause: drop every effect still sounding or queued (a delayed snowball impact included). */
-  cutEffects(): void { this.stopEffects(); }
+  cutEffects(): void {
+    this.stopEffects();
+    if (this.context) {
+      this.rail?.silence(this.context.currentTime);
+      this.snowLayers?.silence(this.context.currentTime);
+    }
+  }
 
   private get musicAudible(): boolean {
     return this.active && this.musicOn && !this.muted && this.context?.state === 'running';

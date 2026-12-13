@@ -12,7 +12,11 @@ On a phone, turn it to landscape. On an iPhone you can tap Share → Add to Home
 
 ## Summit 3D
 
-Choose **Summit 3D** or press **R** for a continuous 1.2 km descent with four rivals. Carve through orange gates, line up blue ramps and try to land a spinning grab. After you finish, **Best Moment** replays a highlight in slow motion. [See the Summit controls](docs/GUIDE.md#summit-3d). This mode requires WebGL 2.
+Choose **Summit 3D** or press **R**. Race four rivals down the 3.6 km Summit Ridge, Timber Run or Glacier Rush. Open **Trail map** to change mountains or switch to a 1.2 km Sprint. Full runs and Sprints have separate stars, records and ghosts.
+
+Link turns to charge boost, race a rival for the inside line or lean into a shoulder check. Take a cyan rail or line up a blue jump. On a high jump, tap **Flip** (B), hold a turn and tap **Grab** (F) for a spinning grab. Watch the landing meter and tap **Land** (Space) in gold. Open **Tricks** for the move list, including five grabs and rotations up to 1080°.
+
+Each trail has three goals per distance. Beat your best ghost or replay a highlight with **Best Moment**. [See the Summit controls](docs/GUIDE.md#summit-3d). Summit requires WebGL 2.
 
 ## Classic races
 

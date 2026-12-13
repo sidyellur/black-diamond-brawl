@@ -46,78 +46,99 @@ function snowMap() {
   return tex;
 }
 function ground(root: T.Group) {
-  const sections: { mesh: T.Mesh; near: T.BufferGeometry; far: T.BufferGeometry }[] = [];
   const texture = snowMap();
   const mat = new T.MeshStandardMaterial({ vertexColors: true, map: texture, roughness: 0.93 });
   // Concentrate triangles where a board can actually touch the snow.
   const xs = [-86, -80, -75, -55, -40, -31, -25, -22, -20];
   for (let i = -36; i <= 36; i++) xs.push(i * 0.5);
   xs.push(20, 22, 25, 31, 40, 55, 75, 80, 86);
-  // Distant patches share the same vertex attributes and seam vertices.
-  // One index buffer skips intermediate rows beyond the visible play area.
-  const subset: number[] = [];
-  for (let j = 4; j <= 80; j += 4)
-    for (let i = 1; i < xs.length; i++) {
-      const k = j * xs.length + i,
-        prev = k - 4 * xs.length;
-      subset.push(prev - 1, prev, k, prev - 1, k, k - 1);
+  // Stream a window of 60 m patches. A replay or finish orbit can see
+  // 232 m on either side. Nine slots cover that span including partial
+  // patches at the ends. The active run never allocates new geometry.
+  const cols = xs.length;
+  function rows(step: number) {
+    const indices: number[] = [];
+    for (let j = step; j <= 80; j += step)
+      for (let i = 1; i < cols; i++) {
+        const k = j * cols + i,
+          prev = k - step * cols;
+        indices.push(prev - 1, prev, k, prev - 1, k, k - 1);
+      }
+    return new T.Uint16BufferAttribute(indices, 1);
+  }
+  const nearIndex = rows(1),
+    farIndex = rows(4);
+  const attribute = (size: number) =>
+    new T.BufferAttribute(new Float32Array(cols * 81 * size), size).setUsage(T.DynamicDrawUsage);
+  const slots = Array.from({ length: 9 }, () => {
+    const near = new T.BufferGeometry().setIndex(nearIndex);
+    const far = new T.BufferGeometry().setIndex(farIndex);
+    const position = attribute(3),
+      color = attribute(3),
+      uv = attribute(2);
+    for (const geometry of [near, far]) {
+      geometry.setAttribute('position', position);
+      geometry.setAttribute('color', color);
+      geometry.setAttribute('uv', uv);
     }
-  const farIndex = new T.Uint16BufferAttribute(subset, 1);
-  for (let start = -60; start < LENGTH + 240; start += 60) {
-    const positions: number[] = [],
-      colors: number[] = [],
-      indices: number[] = [],
-      uv: number[] = [];
-    const cols = xs.length;
+    near.setAttribute('normal', attribute(3));
+    far.setAttribute('normal', near.attributes.normal);
+    const mesh = new T.Mesh(near, mat);
+    mesh.receiveShadow = true;
+    root.add(mesh);
+    return { mesh, near, far, position, color, uv, start: -Infinity };
+  });
+  function populate(slot: (typeof slots)[number], start: number) {
+    const { position, color, uv, near, far } = slot;
     for (let j = 0; j <= 80; j++) {
-      const d = start + j * 0.75;
+      const d = start + j * 0.75,
+        mid = center(d);
       for (let i = 0; i < cols; i++) {
-        const u = xs[i],
-          x = u + center(d),
+        const k = j * cols + i,
+          u = xs[i],
+          x = u + mid,
           a = Math.abs(u);
-        const y = height(x, d);
-        positions.push(x, y, -d);
-        uv.push(u / 15, d / 24);
+        position.setXYZ(k, x, height(x, d), -d);
+        uv.setXY(k, u / 15, d / 24);
         const mottling =
           Math.sin(1.12 * x + 0.3 * d) * Math.cos(x * 0.7 - d * 0.31) + 0.55 * Math.sin(x * 4.7 + d * 0.6);
         const powder = smooth(9.5, 13, a + 0.65 * mottling);
         const offpiste = smooth(11, 19, a);
         const light =
           0.92 + 0.021 * mottling + 0.04 * Math.sin(0.36 * x + 0.063 * d) + 0.11 * powder - 0.23 * offpiste;
-        colors.push(light * 0.97, light, light * (1.04 + 0.07 * offpiste));
-        if (j && i) {
-          const k = j * cols + i;
-          indices.push(k - cols - 1, k - cols, k, k - cols - 1, k, k - 1);
-        }
+        color.setXYZ(k, light * 0.97, light, light * (1.04 + 0.07 * offpiste));
       }
     }
-    const geo = new T.BufferGeometry();
-    geo.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
-    geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
-    geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
-    geo.setIndex(indices);
-    geo.computeVertexNormals();
-    const patch = new T.Mesh(geo, mat);
-    patch.receiveShadow = true;
-    const far = new T.BufferGeometry();
-    for (const [key, attribute] of Object.entries(geo.attributes)) far.setAttribute(key, attribute);
-    far.setIndex(farIndex);
-    root.add(patch);
-    sections.push({ mesh: patch, near: geo, far });
+    position.needsUpdate = color.needsUpdate = uv.needsUpdate = true;
+    near.computeVertexNormals();
+    near.computeBoundingSphere();
+    far.boundingSphere = near.boundingSphere;
+    slot.start = start;
   }
-  return sections;
+  return (d: number, rear: number) => {
+    for (const slot of slots) slot.mesh.visible = false;
+    const first = Math.max(-1, Math.floor((d - rear) / 60));
+    for (let i = first; i * 60 < d + 232; i++) {
+      const slot = slots[(i + 1) % slots.length];
+      const start = i * 60,
+        distance = start - d;
+      if (slot.start !== start) populate(slot, start);
+      slot.mesh.visible = true;
+      slot.mesh.geometry = distance < 51 && distance > -100 ? slot.near : slot.far;
+    }
+  };
 }
 
-function cloth(text: string, long = false) {
+function cloth(text: string, long = false, split = false) {
   const cv = document.createElement('canvas');
   cv.width = long ? 1024 : 128;
   cv.height = long ? 128 : 512;
   const c = cv.getContext('2d')!;
   const w = cv.width,
     h = cv.height;
-  c.fillStyle = long ? '#102335' : '#ff591c';
+  c.fillStyle = long || split ? '#102335' : '#ff591c';
   c.fillRect(0, 0, w, h);
-  c.fillStyle = long ? '#ff8133' : '#fff4d7';
+  c.fillStyle = split ? '#ffb330' : long ? '#ff8133' : '#fff4d7';
   for (const x of [0, w - 12]) c.fillRect(x, 0, 12, h);
   c.translate(w / 2, h / 2);
   if (!long) c.rotate(-Math.PI / 2);
@@ -142,7 +163,7 @@ export class Snow {
   private readonly orange = new T.MeshBasicMaterial({ color: 0xff5917 });
   private readonly box = new T.BoxGeometry();
   private readonly plane = new T.PlaneGeometry(1, 1);
-  private readonly sections = ground(this.root);
+  private readonly updateGround = ground(this.root);
   constructor() {
     for (const g of gates) {
       const group = this.group(g.d),
@@ -198,6 +219,21 @@ export class Snow {
         }
       }
     }
+    // Tall split pennants flank the groomer, well clear of both riding lines.
+    for (let d = 1200; d < LENGTH; d += 1200) {
+      const group = this.group(d);
+      const label = cloth('SPLIT   0' + d / 1200, false, true);
+      for (const side of [-1, 1]) {
+        const x = center(d) + side * 14.8;
+        const y = height(x, d);
+        this.bar(group, this.leg, x, y + 2.3, d, 0.115, 6.2, 0.115);
+        const flag = new T.Mesh(this.plane, label);
+        flag.scale.set(1.25, 5, 1);
+        flag.position.set(x - side * 0.62, y + 2.9, -d);
+        flag.rotation.y = -side * 0.23;
+        group.add(flag);
+      }
+    }
     const finish = this.group(LENGTH);
     const x = center(LENGTH),
       y = height(x, LENGTH);
@@ -231,12 +267,7 @@ export class Snow {
   }
   update(d: number, passed: Set<number>, orbit: boolean) {
     const rear = orbit ? 232 : 12;
-    for (let i = 0; i < this.sections.length; i++) {
-      const patch = this.sections[i],
-        distance = (i - 1) * 60 - d;
-      patch.mesh.visible = distance + 60 >= -rear && distance < 232;
-      if (patch.mesh.visible) patch.mesh.geometry = distance < 51 && distance > -100 ? patch.near : patch.far;
-    }
+    this.updateGround(d, rear);
     for (const m of this.markers) m.group.visible = m.d > d - rear && m.d < d + 144;
     for (const a of this.arches)
       for (const flag of a.flags) flag.material = passed.has(a.g.d) ? this.clear : this.flag;
