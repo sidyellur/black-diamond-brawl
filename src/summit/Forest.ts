@@ -1,4 +1,6 @@
 import * as T from 'three';
+import { activeTrail } from './course';
+import { inClearing } from './Landmarks';
 import { forestAtlas, granite, randomSource, spruce, treeCards } from './ForestArt';
 
 type Hazard = { x: number; d: number; r: number; kind: 'rock' | 'tree' };
@@ -52,8 +54,12 @@ export class Forest {
     this.finishAt = length - 1;
     const rng = randomSource(974121);
     const atlas = forestAtlas();
-    const trees = [spruce(237), spruce(9573), spruce(10021)];
-    const cards = treeCards(trees, atlas.image);
+    // The glacier is above the tree line. Skip the software raster pass
+    // and the six pine batches unless the gameplay layout needs a tree.
+    const alpine = activeTrail.id === 'glacier';
+    const trees =
+      alpine && !hazards.some((h) => h.kind === 'tree') ? [] : [spruce(237), spruce(9573), spruce(10021)];
+    const cards = trees.length ? treeCards(trees, atlas.image) : null;
     const branch = new T.MeshLambertMaterial({
       vertexColors: true,
       side: T.DoubleSide,
@@ -145,19 +151,19 @@ export class Forest {
       const tree = h.kind === 'tree';
       plant(h.x, h.d, tree, tree ? 7.25 + h.r * 4.2 : h.r, true);
     }
-    // Widely spaced wind breaks on the ridge, a tall dense stand in the
-    // narrows, then open rock and scattered spruces over the glacier.
+    // Summit Ridge mixes stands and wind breaks. Timber and Glacier keep
+    // their own alpine character through all four sections.
     for (let d = -16; d < length + 66; d += 6) {
       for (const sign of [-1, 1]) {
         for (let x = 16.7; x < 85; x += 6) {
           const u = x + rng() * 5.8,
             v = d + rng() * 5.8;
-          const deep = v >= 286 && v < 610;
-          const glacier = v >= 610 && v < 925;
+          const deep = activeTrail.id === 'timber' || (activeTrail.id === 'ridge' && v >= 286 && v < 610);
+          const glacier = alpine || (activeTrail.id === 'ridge' && v >= 610 && v < 925);
           const thicket = Math.sin(v / 25 + sign * 1.3) * Math.cos(u / 18 + v / 51);
-          const rock = rng() < (glacier ? 0.48 : 0.082);
+          const rock = alpine || rng() < (glacier ? 0.48 : 0.082);
           const density = (deep ? 0.98 : glacier ? 0.23 : 0.63) + thicket * 0.44;
-          if (rng() > density || (rock && u > 54)) continue;
+          if (rng() > density || (rock && u > 54) || inClearing(center(v) + sign * u, v)) continue;
           const size = rock ? 0.92 + rng() * 2.95 : (6.5 + rng() * 8.7) * (deep ? 1.06 : 0.97);
           plant(center(v) + sign * u, v, !rock, size, false);
         }

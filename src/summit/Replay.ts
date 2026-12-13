@@ -30,21 +30,36 @@ export class Highlights {
       // Prioritize the biggest landed trick. On a ground run, show a
       // counter, pass or near miss, falling back to the finish.
       const weight =
-        event.sound === 'trickLand'
-          ? 3000
-          : event.sound === 'counter'
-            ? 2200
-            : event.sound === 'shove'
-              ? 1400
-              : event.sound === 'nearMiss'
-                ? 900
-                : 0;
+        event.sound === 'railExit'
+          ? 3150
+          : event.sound === 'trickLand'
+            ? 3000
+            : event.sound === 'counter'
+              ? 2200
+              : event.sound === 'shove'
+                ? 1400
+                : event.sound === 'nearMiss'
+                  ? 900
+                  : 0;
       const value = weight + (event.points ?? 0);
       if (!weight || value < this.value) continue;
       this.title = event.text ?? 'Best moment';
       this.value = value;
       this.peak = this.tick - Math.round((event.sound === 'trickLand' ? 0.76 : 0) / STEP);
     }
+  }
+  // Digital controls need six bits. Packing just changes keeps even a long
+  // run small enough for Preferences on iOS and browser storage.
+  tape(): number[] {
+    return this.changes.map(
+      ({ tick, command: c }) =>
+        tick * 64 +
+        (c.steer + 1) +
+        4 * Number(c.jump) +
+        8 * Number(c.hit) +
+        16 * Number(c.boost) +
+        32 * Number(c.brake)
+    );
   }
   play(seed: number) {
     const moment = this.value ? this.peak : this.tick;

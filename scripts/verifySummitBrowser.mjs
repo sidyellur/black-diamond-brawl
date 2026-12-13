@@ -26,6 +26,11 @@ try {
       });
     page.on('pageerror', (e) => errors.push(e.message));
     const title = () => page.waitForFunction(() => window.__game?.scene.isActive('TitleScene'));
+    // Exercise older WebKit's dialog fallback as well as the native modal.
+    if (touch)
+      await page.addInitScript(() => {
+        if (window.HTMLDialogElement) HTMLDialogElement.prototype.showModal = undefined;
+      });
     await page.goto(base.href);
     await title();
     if (touch) {
@@ -38,6 +43,25 @@ try {
     assert.equal(await page.locator('canvas').count(), 1);
     await page.waitForLoadState('networkidle');
     await shot('ready');
+    if (touch) await page.locator('#map').tap();
+    else await page.keyboard.press('t');
+    const map = page.locator('#trailMap');
+    await map.waitFor({ state: 'visible' });
+    assert.equal(await map.locator('[data-trail]').count(), 3);
+    await shot('map');
+    if (touch) await map.locator('#closeTrails').tap();
+    else await page.keyboard.press('Escape');
+    await map.waitFor({ state: 'hidden' });
+    await page.locator('#map').click();
+    await map.waitFor({ state: 'visible' });
+    const trail = touch ? 'timber' : 'glacier';
+    if (touch) await map.locator('[data-trail=timber]').tap();
+    else await page.keyboard.press('3');
+    await page.waitForURL((u) => u.searchParams.get('trail') === trail);
+    await page.locator('#summit .primary').waitFor();
+    await page.locator('#loading').waitFor({ state: 'detached' });
+    assert.equal(new URL(page.url()).searchParams.get('seed'), '202');
+    assert.ok((await page.locator('#map').textContent()).includes(touch ? 'Timber Run' : 'Glacier Rush'));
     if (touch) {
       await page.setViewportSize({ width: 390, height: 844 });
       await shot('portrait');

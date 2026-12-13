@@ -3,9 +3,12 @@ import { Boarder } from './Boarder';
 import { Forest } from './Forest';
 import { Horizon } from './Horizon';
 import { Snow } from './Snow';
+import { Rails } from './Rails';
+import { Landmarks } from './Landmarks';
+import { windup } from './Rivals';
 import { Tracks } from './Tracks';
 import { center, clamp, elevation, height, LENGTH, smooth } from './course';
-import { SummitRun } from './run';
+import type { SummitRun, Racer } from './run';
 import { getCareer } from '../progression/career';
 import { cosmetic } from '../progression/cosmetics';
 
@@ -20,6 +23,14 @@ export class View {
   private readonly horizon = new Horizon();
   private readonly snow = new Snow();
   private readonly tracks = new Tracks();
+  private readonly rails = new Rails();
+  private readonly landmarks = new Landmarks();
+  private ghost?: Boarder;
+  private readonly ghostMaterial = new T.MeshBasicMaterial({
+    color: 0x12d9f7,
+    transparent: true,
+    depthWrite: false
+  });
   private readonly forest: Forest;
   private readonly riders: Boarder[];
   private readonly reduced = matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -46,7 +57,14 @@ export class View {
     this.scene.background = new T.Color(0xcddeec);
     this.scene.fog = new T.Fog(0xcddeec, 62, 226);
     this.forest = new Forest(height, center, run.hazards, LENGTH);
-    this.scene.add(this.horizon.root, this.snow.root, this.forest.root, this.tracks.root);
+    this.scene.add(
+      this.horizon.root,
+      this.snow.root,
+      this.forest.root,
+      this.tracks.root,
+      this.rails.root,
+      this.landmarks.root
+    );
     this.scene.add(new T.HemisphereLight(0xd6e7ff, 0x9cbbdf, 1.88), this.light, this.light.target);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = this.soft ? T.PCFSoftShadowMap : T.PCFShadowMap;
@@ -85,7 +103,18 @@ export class View {
     this.tracks.reset();
   }
 
-  draw(run: SummitRun, dt: number, wind: number, intro: number, finish: number, replay?: number) {
+  private makeGhost() {
+    const ghost = new Boarder(0x22d3ff, 0xf6ffff, true);
+    ghost.root.traverse((part) => {
+      if (part instanceof T.Mesh) {
+        part.castShadow = part.receiveShadow = false;
+        part.material = this.ghostMaterial;
+      }
+    });
+    this.scene.add(ghost.root);
+    return ghost;
+  }
+  draw(run: SummitRun, dt: number, wind: number, intro: number, finish: number, replay?: number, ghost?: Racer) {
     const p = run.player,
       d = p.d,
       cam = this.camera;
@@ -94,8 +123,13 @@ export class View {
     const orbiting = replay !== undefined;
     this.forest.update(d, p.x, orbiting);
     this.snow.update(d, run.passed, orbiting || d >= LENGTH);
-    for (const r of run.racers) {
-      const b = this.riders[r.id],
+    this.rails.update(p, dt, this.reduced);
+    this.landmarks.update(d, wind, this.reduced);
+    if (this.ghost) this.ghost.root.visible = false;
+    for (const r of ghost ? [...run.racers, ghost] : run.racers) {
+      const echo = ghost === r;
+      if (echo && (r.d < d - 0.7 || r.d > d + 50 || r.finish)) continue;
+      const b = echo ? (this.ghost ??= this.makeGhost()) : this.riders[r.id],
         m = b.root;
       m.visible =
         !r.id ||
@@ -103,6 +137,11 @@ export class View {
           r.d < d + 100 &&
           Math.hypot(r.x - p.x, r.d - d) > 0.85 &&
           (orbiting || finish > 0 || r.d > d - 0.65 || Math.abs(r.x - p.x) > 1.05));
+      if (echo) {
+        const gap = Math.hypot(r.x - p.x, r.d - d);
+        this.ghostMaterial.opacity = 0.36 * smooth(0.96, 3, gap) * (1 - smooth(35, 50, gap));
+        m.visible = this.ghostMaterial.opacity > 0.02;
+      }
       if (!m.visible) continue;
       const edge = r.edge,
         air = smooth(0, 0.7, r.clearance);
@@ -124,17 +163,23 @@ export class View {
         bank * (1 - air) - edge * (0.25 - air * 0.09) + air * 0.26,
         'YXZ'
       );
+      if (r.grind) {
+        // Turn the board across the steel, then settle the weight over the rail.
+        const slide = smooth(0, 0.1, r.grind.progress);
+        m.rotation.set(angle * (1 - slide), yaw - slide * 1.55, -edge * 0.23, 'YXZ');
+      }
+      const windupPose = r === run.threat ? 1 - run.warning / windup(r) : 0;
       b.pose({
         time: wind,
         edge,
-        air,
-        load: r.load,
+        air: r.grind ? 0.42 : air,
+        load: Math.max(r.load, windupPose * 0.7),
         tuck: r.tuck,
         grab: r.grab ? air * smooth(0.1, 0.3, r.progress) * (1 - smooth(0.72, 1, r.progress)) : 0,
         speed: run.time ? r.speed : 0,
         wipe: Math.min(r.stun * 2, 1),
-        swing: r.swing / 0.34,
-        swingSide: r.swingSide,
+        swing: windupPose ? 1 - 0.13 * windupPose : r.swing / 0.34,
+        swingSide: windupPose ? Math.sign(p.x - r.x || 1) : r.swingSide,
         tail: !!r.spinDir
       });
     }
@@ -150,7 +195,7 @@ export class View {
     const back = (portrait ? 5.65 : 4.3) + this.zoom * 0.48 + intro * 0.32;
     const swing = this.reduced ? 0 : intro * (0.39 + 0.08 * Math.sin(wind * 0.41)) + orbit;
     const dir = (center(d + 22) - center(d)) / 22;
-    const lift = p.clearance * 0.45;
+    const lift = p.clearance * 0.45 + (p.grind ? Math.max(0, p.y - soil) * 0.65 : 0);
     const stable = elevation(d);
     this.compression = lerp(this.compression, this.reduced ? 0 : p.load, 18);
     const floor = stable - this.compression * 0.32 + clamp(soil - stable, -0.65, 2) * 0.55;

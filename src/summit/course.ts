@@ -1,28 +1,18 @@
 import { mulberry32 } from '../track/prng';
+import { activeTrail, courseFor } from './trails';
+
+export { activeTrail, TRAILS, trailFor, courseFor, type TrailId } from './trails';
 
 // All three axes use metres. The descent axis d corresponds to negative world Z.
 export const LENGTH = 1200;
-export const START_ALTITUDE = 3120;
+export const START_ALTITUDE = activeTrail.altitude;
 export const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 export const smooth = (a: number, b: number, v: number) => {
   const u = clamp((v - a) / (b - a), 0, 1);
   return u * u * (3 - 2 * u);
 };
-export const center = (d: number) => 9 * Math.sin(d / 61) - 3.8 * Math.sin(d / 30);
-export const grade = (d: number) => 0.324 - 0.083 * Math.cos(d / 64) + 0.055 * Math.sin(d / 18);
-export const elevation = (d: number) => -0.324 * d + 5.312 * Math.sin(d / 64) + 0.99 * (Math.cos(d / 18) - 1);
-export const districts = [
-  { d: 0, label: 'Summit Ridge' },
-  { d: 300, label: 'The Narrows' },
-  { d: 605, label: 'Glacier Bowl' },
-  { d: 925, label: 'Last Light Pass' }
-];
+export const { center, elevation, grade, districts, lips, gates } = courseFor(activeTrail.id);
 export const section = (d: number) => districts.filter((x) => d >= x.d).pop() ?? districts[0];
-export const lips = [122, 264, 478, 648, 822, 1000, 1130].map((d, i) => ({
-  d,
-  x: center(d) + [0, -4, 3, 0, -4, 4, 0][i],
-  height: [1.25, 1.7, 1.4, 2.1, 1.65, 1.5, 2.1][i]
-}));
 export function height(x: number, d: number): number {
   const u = x - center(d),
     a = Math.abs(u);
@@ -53,14 +43,41 @@ export interface Gate {
   d: number;
   half: number;
 }
-export const gates: Gate[] = [38, 84, 200, 331, 388, 432, 548, 592, 723, 766, 900, 951, 1069, 1182].map(
-  (d, i) => ({
-    d,
-    x: center(d) + [0, 4, -5, 4, -4, 3, -5, 1, 5, -3, 4, -3, 5, 0][i],
-    half: 3.4
-  })
-);
+
+// Leave the direct line between gates and launches clear, even when the
+// seeded rocks move. Longer glacier flights need extra room to touch down.
+function slalom(seed: number): Hazard[] {
+  const alpine = activeTrail.id === 'glacier';
+  const rand = mulberry32(seed ^ (alpine ? 0x198fe3 : 0x631a4d));
+  const hazards: Hazard[] = [];
+  const marks = [...gates, ...lips].sort((a, b) => a.d - b.d);
+  for (let i = 1; i < marks.length; i++) {
+    const a = marks[i - 1],
+      b = marks[i];
+    const min = a.d + ('half' in a ? 12 : alpine ? 72 : 54);
+    const max = b.d - ('half' in b ? 12 : 34);
+    if (max < min) continue;
+    const d = min + Math.floor(rand() * (max - min + 1));
+    const from = a.x - center(a.d),
+      to = b.x - center(b.d);
+    const line = from + (to - from) * ((d - a.d) / (b.d - a.d));
+    // An inside marker encourages an early edge change. The outer one
+    // limits the width of the turn without closing off the next gate.
+    const side = to > from ? -1 : 1;
+    const inner = line + side * (3.15 + rand() * 1.6);
+    const outer = -side * (8.3 + rand() * 2);
+    for (const u of [inner, outer]) {
+      const tree = !alpine && rand() < 0.88;
+      const r = tree ? 0.62 + rand() * 0.22 : 1.05 + rand() * 0.6;
+      hazards.push({ d, x: center(d) + u, r, kind: tree ? 'tree' : 'rock' });
+    }
+  }
+  return hazards;
+}
+
 export function hazardsFor(seed: number) {
+  // Preserve the original seeded Summit Ridge obstacle sequence.
+  if (activeTrail.id !== 'ridge') return slalom(seed);
   const rand = mulberry32(seed ^ 0x52b347);
   const hazards: Hazard[] = [];
   for (let d = 53; d < LENGTH - 40; d += 19 + Math.floor(13 * rand())) {

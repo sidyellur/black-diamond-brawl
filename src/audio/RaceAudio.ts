@@ -4,6 +4,7 @@ import { SOUNDS, type PlayOptions, type SoundKind } from './effects';
 import { buildMasterChain, type MasterChain } from './graph';
 import { flowLevelFor, MusicSequencer } from './music';
 import { RideLayers, type RideState } from './ride';
+import { RailGrind } from './RailGrind';
 import { createNoiseBuffer, Voice } from './voice';
 
 export type { SoundKind, PlayOptions } from './effects';
@@ -28,6 +29,7 @@ export class RaceAudio {
   private musicOn = true;
   private noiseBuffer: AudioBuffer | null = null;
   private rideLayers: RideLayers | null = null;
+  private rail: RailGrind | null = null;
   private music: MusicSequencer | null = null;
   /** The race wants music right now (set by `startMusic`, cleared by `stopMusic` and by backgrounding). */
   private musicWanted = false;
@@ -97,6 +99,7 @@ export class RaceAudio {
       this.haltMusic();
       this.musicWanted = false;
       this.rideLayers?.silence(context.currentTime);
+      this.rail?.silence(context.currentTime);
       this.chain?.master.gain.cancelScheduledValues(context.currentTime);
       this.chain?.master.gain.setValueAtTime(0, context.currentTime);
       if (context.state !== 'closed' && context.state !== 'suspended') void context.suspend().catch(() => {});
@@ -105,6 +108,7 @@ export class RaceAudio {
 
   toggle(): boolean {
     this.muted = !this.muted;
+    if (this.muted && this.context) this.rail?.silence(this.context.currentTime);
     if (this.chain && this.context) this.chain.master.gain.setTargetAtTime(this.masterLevel, this.context.currentTime, 0.02);
     setStoredValue(STORAGE_KEYS.muted, this.muted ? '1' : '0');
     this.unlock();
@@ -166,14 +170,30 @@ export class RaceAudio {
     }
   }
 
-  play(kind: SoundKind, options: PlayOptions & { delayMs?: number } = {}): void {
+  /** Called during a Summit ride and its replay. Classic runs allocate no rail nodes. */
+  grind(speed01: number, balance: number): void {
+    const ctx = this.context;
+    if (!this.active || this.muted || !ctx || !this.chain || !this.noiseBuffer) return;
+    if (speed01 > 0 && ctx.state === 'running') this.rail ??= new RailGrind(ctx, this.noiseBuffer, this.chain.ride);
+    this.rail?.set(ctx.state === 'running' ? speed01 : 0, balance, ctx.currentTime);
+  }
+
+  play(kind: SoundKind, options: PlayOptions & { delayMs?: number; pan?: number } = {}): void {
     const c = this.context;
     if (!this.active || !c || !this.chain || !this.noiseBuffer || this.muted || c.state !== 'running') return;
     if (this.effects.size > MAX_EFFECT_SOURCES) return;
-    const voice = new Voice(c, this.chain.sfx, this.noiseBuffer, c.currentTime + (options.delayMs ?? 0) / 1000, Math.random, 0.05, this.effects);
+    // A windup comes from the rival's side. Keep every layer of that cue
+    // together and disconnect the panner when its last note finishes.
+    const spatial = options.pan ? c.createStereoPanner?.() : null;
+    if (spatial) {
+      spatial.pan.value = Math.max(-1, Math.min(1, options.pan ?? 0));
+      spatial.connect(this.chain.sfx);
+    }
+    const voice = new Voice(c, spatial ?? this.chain.sfx, this.noiseBuffer,
+      c.currentTime + (options.delayMs ?? 0) / 1000, Math.random, 0.05, this.effects);
     voice.level = options.intensity ?? 1;
     SOUNDS[kind].build(voice, options);
-    voice.seal();
+    voice.seal(spatial ? () => spatial.disconnect() : undefined);
     this.soundsPlayed++; this.lastSound = kind;
   }
 
@@ -181,13 +201,17 @@ export class RaceAudio {
     this.stopEffects();
     this.haltMusic();
     this.rideLayers?.dispose();
+    this.rail?.dispose();
     if (this.context && this.context.state !== 'closed') void this.context.close().catch(() => {});
     this.context = null; this.chain = null; this.noiseBuffer = null;
-    this.rideLayers = null; this.music = null;
+    this.rideLayers = null; this.music = null; this.rail = null;
   }
 
   /** Pause: drop every effect still sounding or queued (a delayed snowball impact included). */
-  cutEffects(): void { this.stopEffects(); }
+  cutEffects(): void {
+    this.stopEffects();
+    if (this.context) this.rail?.silence(this.context.currentTime);
+  }
 
   private get musicAudible(): boolean {
     return this.active && this.musicOn && !this.muted && this.context?.state === 'running';

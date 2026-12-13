@@ -1,4 +1,7 @@
+import { Carving } from './Carving';
+import { stepRail, type Grind } from './railsModel';
 import { center, clamp, gates, grade, hazardsFor, height, LENGTH, lips, smooth } from './course';
+import { steerRival, rivalForce, checkTarget, windup } from './Rivals';
 import { RIVALS } from '../progression/cup';
 import type { SoundKind } from '../audio/effects';
 
@@ -37,6 +40,7 @@ export class Racer {
   cooldown = 0;
   finish = 0;
   powder = false;
+  grind: Grind | null = null;
   extraPop = false;
   surge = 0;
   reserve = 0;
@@ -83,6 +87,12 @@ export class SummitRun {
   topSpeed = 0;
   readonly events: Cue[] = [];
   stomps = 0;
+  counters = 0;
+  spins = 0;
+  grinds = 0;
+  railPops = 0;
+  carvedGates = 0;
+  readonly carving = new Carving();
   private freshOllie = true;
   private grabBuffer = 0;
   private grabDirection = 0;
@@ -96,19 +106,8 @@ export class SummitRun {
   get rank() {
     return 1 + this.racers.filter((r) => r.id && (r.finish > 0 || r.d > this.player.d)).length;
   }
-  get target() {
-    const p = this.player;
-    let nearest: Racer | null = null,
-      best = 3.45;
-    for (const r of this.racers) {
-      if (!r.id || r.finish || r.immune || r.air || r.stun) continue;
-      const dist = Math.hypot((r.x - p.x) * 1.1, r.d - p.d);
-      if (dist < best) {
-        nearest = r;
-        best = dist;
-      }
-    }
-    return nearest;
+  get target(): Racer | null {
+    return this.player.grind ? null : checkTarget(this);
   }
   get nextGate() {
     return gates.find((g) => g.d > this.player.d);
@@ -147,48 +146,6 @@ export class SummitRun {
     }
   }
 
-  private drive(r: Racer): number {
-    // Rivals steer toward a line several board lengths ahead. They can miss
-    // a turn after a check and recover under the same drag and grip as you.
-    const ahead = r.d + 13;
-    const preference = [0, -4, 1, 5, -1][r.id];
-    let target = preference + 2.9 * Math.sin(ahead / 23 + r.id * 1.9);
-    if (r.id === 2 && Math.abs(this.player.d - r.d) < 8) target = this.player.u + 1.65;
-    if (r.id === 4) {
-      const ramp = lips.find((l) => l.d - r.d > 0 && l.d - r.d < 38);
-      if (ramp) target = ramp.x - center(ramp.d);
-    }
-    for (const o of this.hazards) {
-      if (o.d < r.d - 1 || o.d > r.d + 30) continue;
-      const u = o.x - center(o.d);
-      if (Math.abs(target - u) < o.r + 2.15) target = u + (target > u ? 1 : -1) * (o.r + 2.3);
-    }
-    for (const other of this.racers) {
-      if (other === r || Math.abs(other.d - r.d) > 3.5) continue;
-      const dx = r.x - other.x;
-      if (Math.abs(dx) < 2.2) target += Math.sign(dx || 1) * (2.2 - Math.abs(dx));
-    }
-    return clamp((clamp(target, -10, 10) - r.u) * 0.42 - r.vx * 0.08, -1, 1);
-  }
-
-  private pursuit(r: Racer) {
-    const gap = this.player.d - r.d;
-    const runout = 1 - smooth(LENGTH - 140, LENGTH - 30, r.d);
-    const draft = clamp((gap - 4) / 14, -0.72, 2.55);
-    // The fast two spend their reserve to get alongside a leader. The line
-    // defenders wait for a bigger gap. A check cancels a burst mid-charge.
-    if (r.stun) r.surge = 0;
-    if (r.surge === 0) {
-      const recharge = [0, 0.095, 0.21, 0.075, 0.25][r.id];
-      r.reserve = Math.min(1, r.reserve + STEP * recharge);
-      if (!r.stun && !r.air && r.reserve === 1 && gap > [0, 17, 6, 23, 4.5][r.id]) {
-        r.reserve = 0;
-        r.surge = [0, 1.1, 2, 0.9, 2.1][r.id];
-      }
-    }
-    r.surge = dec(r.surge);
-    return runout * (r.surge > 0 ? 4.85 : draft);
-  }
   private move(r: Racer, input: Command) {
     const human = r.id === 0,
       d0 = r.d,
@@ -200,10 +157,14 @@ export class SummitRun {
     r.swing = dec(r.swing);
     r.cooldown = dec(r.cooldown);
     r.load = damp(r.load, 0, 6);
-    const steer = r.stun ? 0 : human ? input.steer : this.drive(r);
-    const brake = human && input.brake && !r.air;
+    const steer = r.stun ? 0 : human ? input.steer : steerRival(this, r);
+    const brake = human && input.brake && !r.air && !r.grind;
     const tuck =
-      !r.stun && !r.air && !brake && (human ? input.boost : r.id === 4 || r.surge > 0 || this.player.d - r.d > 9);
+      !r.stun &&
+      !r.air &&
+      !r.grind &&
+      !brake &&
+      (human ? input.boost : r.id === 4 || r.surge > 0 || this.player.d - r.d > 9);
     r.tuck = damp(r.tuck, tuck ? 1 : 0, 5.2);
     const snow = smooth(9, 13, Math.abs(u));
     r.powder = snow > 0.22 && !r.air;
@@ -212,7 +173,7 @@ export class SummitRun {
     const bank = Math.sign(u) * smooth(10.8, 14.5, Math.abs(u));
     const lateral = clamp(steer * 0.54 + cross - bank * 0.95, -0.72, 0.72);
     // On release the edge unloads over ~0.2s. Air keeps launch momentum.
-    if (!r.stun && !r.air) r.vx = damp(r.vx, v * lateral, 6 - 2.2 * snow);
+    if (!r.stun && !r.air && !r.grind) r.vx = damp(r.vx, v * lateral, 6 - 2.2 * snow);
     if (r.air) r.vx = damp(r.vx, v * lateral, 0.72);
     const slope = grade(d0);
     const pace = human ? 1 : [1, 0.998, 1.018, 0.975, 1.015][r.id];
@@ -221,8 +182,8 @@ export class SummitRun {
     const force =
       (9.81 * slope) / Math.hypot(1, slope) -
       drag -
-      (r.air ? 0 : scrub) +
-      (human ? (this.boosting ? 4.85 : 0) + this.draft * 0.85 : this.pursuit(r));
+      (r.air || r.grind ? 0 : scrub) +
+      (human ? (this.boosting ? 4.85 : 0) + this.draft * 0.85 : rivalForce(this, r, STEP));
     r.speed = clamp(v + STEP * force, brake ? 5 : Math.min(8, v + STEP * 1.4), 31);
     r.x += r.vx * STEP;
     r.d += STEP * Math.sqrt(Math.max(r.speed * r.speed * 0.6, r.speed * r.speed - r.vx * r.vx));
@@ -230,6 +191,27 @@ export class SummitRun {
     if (Math.abs(r.x - mid) > 14.3) {
       r.x = mid + Math.sign(r.x - mid) * 14.3;
       r.vx = -Math.sign(r.x - mid) * 2;
+    }
+    if (human) {
+      const rail = stepRail(r, d0, input.steer, input.jump);
+      if (rail) {
+        this.carving.step(r, STEP, true);
+        if (rail === 'lock') {
+          this.threat = null;
+          this.safe = 1.3;
+          this.events.push({ sound: 'railLock' });
+        } else if (rail === 'pop' || rail === 'clean') {
+          this.grinds++;
+          this.freshOllie = true;
+          if (rail === 'pop') this.railPops++;
+          this.reward(rail === 'pop' ? 'Rail pop' : 'Clean slide', rail === 'pop' ? 750 : 600, 25, 'railExit');
+        } else if (rail === 'slip') {
+          this.combo = 0;
+          this.events.push({ text: 'Slipped off', hint: 'Tap against the lean', sound: 'railSlip' });
+        } else if (rail === 'early')
+          this.events.push({ sound: 'jump', text: 'Early exit', hint: 'Jump when the end turns gold' });
+        return;
+      }
     }
     const ground = height(r.x, r.d);
     if (!r.air) {
@@ -282,6 +264,7 @@ export class SummitRun {
           if (r.grab || r.brace) {
             const full = Math.abs(r.spin) > 0.88;
             if (r.grab) this.grabs++;
+            if (full) this.spins++;
             const trick = full ? '360  /  Tail grab' : r.grab ? 'Indy grab' : '';
             const bonus = (r.extraPop ? 150 : 0) + (r.brace ? 200 : 0);
             const label = r.brace ? (trick ? trick + '  ·  Stomped' : 'Stomped') : trick;
@@ -321,13 +304,21 @@ export class SummitRun {
       }
     }
     if (human) {
+      const charge = this.carving.step(r, STEP, input.brake);
+      if (charge) {
+        this.meter = Math.min(100, this.meter + charge);
+        this.events.push({ sound: 'carveLink' });
+      }
       for (const g of gates) {
         if (g.d < d0 || g.d >= r.d) continue;
         if (!r.stun && Math.abs(g.x - r.x) < g.half) {
           this.passed.add(g.d);
           this.gateCount++;
           this.freshOllie = true;
-          this.reward('Gate ' + this.gateCount, 150, 12, 'pickupWax');
+          if (this.carving.gate(r.x - g.x)) {
+            this.carvedGates++;
+            this.reward('Carved gate', 230, 17, 'pickupWax');
+          } else this.reward('Gate ' + this.gateCount, 150, 12, 'pickupWax');
         }
       }
     }
@@ -361,7 +352,7 @@ export class SummitRun {
         this.events.push({ sound: 'flowStep' });
       }
     }
-    if (input.hit && !p.air && !p.stun && !p.cooldown) {
+    if (input.hit && !p.air && !p.stun && !p.grind && !p.cooldown) {
       const r = this.target;
       if (r) {
         const side = r.x > p.x ? 1 : -1;
@@ -371,6 +362,7 @@ export class SummitRun {
         this.wreck(r, side, false);
         this.checks++;
         const counter = r === this.threat;
+        if (counter) this.counters++;
         this.reward(
           counter ? 'Counter' : 'Shoulder check',
           counter ? 400 : 220,
@@ -388,11 +380,18 @@ export class SummitRun {
     }
     const wasBoost = this.boosting;
     this.boosting =
-      input.boost && !input.brake && !p.stun && !p.air && this.meter > 0 && (wasBoost || this.meter >= 12);
+      input.boost &&
+      !input.brake &&
+      !p.stun &&
+      !p.air &&
+      !p.grind &&
+      this.meter > 0 &&
+      (wasBoost || this.meter >= 12);
     if (!wasBoost && this.boosting) this.events.push({ sound: 'boostStart' });
     const slip =
       !p.stun &&
       !p.air &&
+      !p.grind &&
       this.racers.some(
         (r) => r.id && !r.finish && !r.stun && r.d - p.d > 1.3 && r.d - p.d < 11 && Math.abs(p.x - r.x) < 1.55
       );
@@ -400,9 +399,10 @@ export class SummitRun {
     this.meter = clamp(this.meter + STEP * (this.boosting ? -36 : this.draft * 8), 0, 100);
     for (const r of this.racers) if (!r.finish) this.move(r, input);
     this.topSpeed = Math.max(this.topSpeed, p.speed);
-    if (!this.safe && !this.threat && !p.stun && !p.air && this.target) {
+    if (!this.safe && !this.threat && p.cooldown < 0.3 && !p.stun && !p.air && !p.immune && this.target) {
       this.threat = this.target;
-      this.warning = 0.92;
+      this.warning = windup(this.threat);
+      this.events.push({ sound: 'rivalWarning' });
     }
     if (this.threat) {
       this.warning = dec(this.warning);
@@ -411,7 +411,7 @@ export class SummitRun {
         this.threat = null;
         this.safe = 3;
       } else if (!this.warning) {
-        if (!p.air && !p.stun && !r.air && Math.hypot(r.x - p.x, r.d - p.d) < 3.6) {
+        if (!p.air && !p.stun && !r.air && this.target === r) {
           this.wreck(p, p.x < r.x ? -1 : 1, false);
           r.swingSide = p.x < r.x ? -1 : 1;
           r.swing = 0.32;

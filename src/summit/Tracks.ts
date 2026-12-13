@@ -103,7 +103,7 @@ export class Tracks {
       const slope = (height(x, d + 0.8) - height(x, d - 0.8)) / 1.6;
       s.rotation.set(-Math.PI / 2 + Math.atan(slope), 0, -r.vx * 0.04);
       (s.material as T.MeshBasicMaterial).opacity = 0.66 - smooth(0, 2, r.clearance) * 0.54;
-      if (r.air) {
+      if (r.air || r.grind) {
         t.d = -100;
         continue;
       }

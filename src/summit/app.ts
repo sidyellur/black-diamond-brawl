@@ -7,7 +7,9 @@ import { Interface, type Screen } from './interface';
 import { STEP, SummitRun, neutral } from './run';
 import { Highlights, type Replay } from './Replay';
 import { View } from './View';
-import { smooth } from './course';
+import { activeTrail, smooth } from './course';
+import { PaceGhost, readBook, recordFinish } from './Progress';
+import { showTrails, trailLink } from './TrailMap';
 
 export function start() {
   const seed = resolveSeed();
@@ -18,11 +20,12 @@ export function start() {
   const view = new View(ui.canvas, run);
   const audio = getRaceAudio();
   const reduced = matchMedia('(prefers-reduced-motion:reduce)').matches;
-  function readBest() {
-    const record = Number(getStoredValue(STORAGE_KEYS.summit));
-    return Number.isSafeInteger(record) && record > 0 ? record : 0;
-  }
-  let best = readBest();
+  const readProgress = () =>
+    readBook(getStoredValue(STORAGE_KEYS.summitTrails), getStoredValue(STORAGE_KEYS.summit));
+  ui.book = readProgress();
+  const trail = activeTrail.id;
+  const dialog = ui.get('#trailMap') as HTMLDialogElement;
+  let ghost: PaceGhost | null = null;
   let screen: Screen = 'ready';
   let remaining = 0,
     clock = 0,
@@ -49,9 +52,10 @@ export function start() {
   function menu(next: Screen) {
     clear();
     screen = next;
-    ui.show(screen, run, best);
+    ui.show(screen, run, ui.book[trail].score);
     if (next !== 'race') {
       audio.ride(0);
+      audio.grind(0, 0);
       audio.stopMusic();
       audio.cutEffects();
     }
@@ -65,6 +69,10 @@ export function start() {
       run = new SummitRun(seed);
       reel = new Highlights();
       view.reset();
+      ui.earned = 0;
+      ui.faster = false;
+      const previous = ui.book[trail];
+      ghost = previous.time && previous.seed === seed && ui.ghostOn ? new PaceGhost(previous) : null;
       finish = 0;
       remaining = 2;
     } else if (!remaining) audio.startMusic();
@@ -133,6 +141,15 @@ export function start() {
     link.searchParams.delete('summit');
     location.assign(link.href);
   };
+  ui.get('#map').onclick = () => showTrails(dialog, ui.book, seed);
+  ui.get('#ghostMode').onclick = () => {
+    const previous = ui.book[trail];
+    if (previous.seed !== seed) location.assign(trailLink(trail, previous.seed));
+    else {
+      ui.ghostOn = !ui.ghostOn;
+      menu(screen);
+    }
+  };
   ui.get('.primary').onclick = () => play();
   ui.get('#retry').onclick = () => play(true);
   ui.get('#pause').onclick = pause;
@@ -179,6 +196,25 @@ export function start() {
   };
   window.addEventListener('keydown', (e) => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
+    if (dialog.hasAttribute('open')) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        ui.get('#closeTrails').click();
+        return;
+      }
+      const options = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[data-trail]'));
+      const index = options.findIndex((btn) => btn === document.activeElement);
+      if (e.code === 'ArrowRight' || e.code === 'ArrowLeft') {
+        e.preventDefault();
+        options[(index + (e.code === 'ArrowRight' ? 1 : options.length - 1)) % options.length].focus();
+      }
+      if (['Digit1', 'Digit2', 'Digit3'].includes(e.code)) options[Number(e.code.slice(-1)) - 1].click();
+      return;
+    }
+    if ((screen === 'ready' || screen === 'result') && e.code === 'KeyT') {
+      ui.get('#map').click();
+      return;
+    }
     if (screen === 'replay') {
       if (['Escape', 'Space', 'Enter', 'KeyP'].includes(e.code)) {
         e.preventDefault();
@@ -263,14 +299,21 @@ export function start() {
     if (!active()) return;
     const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
     last = now;
-    if (screen === 'paused') return;
+    if (screen === 'paused' || dialog.hasAttribute('open')) return;
     wall += dt;
     if (replay) {
       const delta = replay.advance(dt),
         r = replay.run,
         p = r.player;
       view.draw(r, delta, r.time, 0, 0, replay.progress);
-      audio.ride(p.speed / 27, !!p.air, Math.abs(p.edge) > 0.25, r.boosting, p.powder ? 'powder' : undefined);
+      audio.ride(
+        p.speed / 27,
+        !!p.air || !!p.grind,
+        Math.abs(p.edge) > 0.25,
+        r.boosting,
+        p.powder ? 'powder' : undefined
+      );
+      audio.grind(p.grind ? p.speed / 23 : 0, p.grind?.balance ?? 0);
       if (replay.progress >= 1) stopReplay();
       return;
     }
@@ -294,17 +337,34 @@ export function start() {
           tapRight = Math.max(0, tapRight - STEP);
           clock -= STEP;
           run.step(input);
+          ghost?.step();
           reel.record(input, run);
           input.hit = input.jump = false;
           ui.cue(run);
-          for (const e of run.events) audio.play(e.sound, { step: run.combo });
+          for (const e of run.events)
+            audio.play(e.sound, {
+              step: run.combo,
+              pan: e.sound === 'rivalWarning' && run.threat ? Math.sign(run.threat.x - run.player.x) * 0.7 : 0
+            });
         }
         const p = run.player;
         audio.setFlow(run.combo);
-        audio.ride(p.speed / 23, !!p.air, Math.abs(p.edge) > 0.25, run.boosting, p.powder ? 'powder' : undefined);
+        audio.ride(
+          p.speed / 23,
+          !!p.air || !!p.grind,
+          Math.abs(p.edge) > 0.25,
+          run.boosting,
+          p.powder ? 'powder' : undefined
+        );
+        audio.grind(p.grind ? p.speed / 23 : 0, p.grind?.balance ?? 0);
         if (p.finish) {
-          best = Math.max(best, readBest(), run.score);
-          setStoredValue(STORAGE_KEYS.summit, String(best));
+          const current = readProgress();
+          const saved = recordFinish(current, run, reel);
+          ui.book = current;
+          ui.earned = saved.earned;
+          ui.faster = saved.faster;
+          setStoredValue(STORAGE_KEYS.summitTrails, JSON.stringify(current));
+          if (trail === 'ridge') setStoredValue(STORAGE_KEYS.summit, String(current.ridge.score));
           menu('result');
           audio.play(run.rank === 1 ? 'trickLand' : 'flowStep');
         }
@@ -312,8 +372,9 @@ export function start() {
     }
     if (screen === 'result') finish = Math.min(1, finish + dt * 0.4);
     const intro = screen === 'ready' ? 1 : smooth(0, 2, remaining);
-    view.draw(run, screen === 'race' && !remaining ? dt : 0, wall, intro, smooth(0, 1, finish));
-    if (screen === 'race') ui.update(run, view.camera, remaining, reduced);
+    const shadow = screen === 'race' ? ghost?.run.player : undefined;
+    view.draw(run, screen === 'race' && !remaining ? dt : 0, wall, intro, smooth(0, 1, finish), undefined, shadow);
+    if (screen === 'race') ui.update(run, view.camera, remaining, reduced, shadow);
   }
   view.draw(run, 0, 0, 1, 0);
   document.querySelector('#loading')?.remove();

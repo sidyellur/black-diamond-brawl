@@ -1,12 +1,12 @@
 import css from './style.css?inline';
-import { gates, LENGTH, section, START_ALTITUDE } from './course';
-import type { SummitRun } from './run';
+import { windup } from './Rivals';
+import { rails } from './railsModel';
+import { stars, formatTime } from './TrailMap';
+import { goals, readBook } from './Progress';
+import { activeTrail, gates, LENGTH, section, START_ALTITUDE } from './course';
+import type { SummitRun, Racer } from './run';
 import { Vector3, type Camera } from 'three';
 
-const formatTime = (sec: number) => {
-  const hundredths = Math.round(sec * 100);
-  return Math.floor(hundredths / 6000) + ':' + ((hundredths % 6000) / 100).toFixed(2).padStart(5, '0');
-};
 const points = (n: number) => Math.round(n).toLocaleString('en-US');
 const touch = matchMedia('(pointer:coarse),(max-width:700px)').matches;
 const str = (el: HTMLElement, t: string) => {
@@ -24,11 +24,17 @@ const markup = `
       <div class="stats"><div class="clockbox glass"><div><small id="gates"></small>
         <div class="points"></div></div></div><button id="pause" aria-label="Pause"></button></div>
     </div>
+    <div class="balance glass" hidden>
+      <div class="trackrow"><span id="balanceLabel"></span><span id="railLength"></span></div>
+      <div class="balance-track"><i></i></div>
+      <div class="rail-progress"><i></i></div>
+    </div>
+    <div id="ghostGap" class="glass" hidden></div>
     <div class="pace glass"><strong id="speed"></strong> KM/H
       <div class="trackrow"><span id="energy">Boost</span><span id="percent"></span></div>
       <div class="bar"><div class="fill" id="charge"></div></div></div>
     <div class="callout" hidden><span></span> <b></b><small></small></div>
-    <div class="tip" hidden></div><div class="count"></div><div class="target" hidden></div>
+    <div class="tip" hidden><span></span><i></i></div><div class="count"></div><div class="target" hidden></div>
     <div class="touch">
       <div class="actions"><button data-key="left" class="arrow" aria-label="Carve left">‹</button><button data-key="right" class="arrow" aria-label="Carve right">›</button></div>
       <div class="actions"><button data-key="boost">Boost</button>
@@ -46,12 +52,16 @@ const markup = `
       <div class="actions"><button id="sound"></button><button id="music"></button><button id="back">Base camp</button></div>
     </div>
     <div class="pitch">
-      <small id="eyebrow"></small><h1></h1><p></p>
+      <small id="eyebrow"></small><h1></h1>
+      <button id="map" aria-haspopup="dialog"><span></span><span class="stars"></span><b>Trail map ›</b></button>
+      <p></p>
       <div class="buttons"><button class="primary"></button><button id="retry" hidden>Restart</button><button id="replay" hidden>Best moment</button></div>
       <div class="repeat"></div>
+      <button id="ghostMode" hidden></button>
     </div>
     <div class="hintbar"></div>
-  </div>`;
+  </div>
+  <dialog aria-labelledby="trailheading" id="trailMap" role="dialog" aria-modal="true"></dialog>`;
 
 export type Screen = 'ready' | 'race' | 'paused' | 'result' | 'replay';
 export class Interface {
@@ -62,6 +72,10 @@ export class Interface {
   private until = 0;
   private hitAt = -5;
   private lastGate = -1;
+  book = readBook(null, null);
+  earned = 0;
+  faster = false;
+  ghostOn = true;
   constructor() {
     const style = document.createElement('style');
     style.textContent = css;
@@ -83,38 +97,56 @@ export class Interface {
     if (screen === 'race' || screen === 'replay') return;
     const over = screen === 'result',
       pause = screen === 'paused';
+    const record = this.book[activeTrail.id];
+    const complete = record.stars === 7;
+    const latest = goals[activeTrail.id].filter((_, i) => this.earned & (1 << i));
+    this.get('.pitch').dataset.mode = screen;
     str(
       this.get('#eyebrow'),
       over
-        ? formatTime(r.time) + '   /   ' + points(r.score) + ' pts'
+        ? formatTime(r.time) + '   /   ' + points(r.score) + ' pts' + (this.faster ? '   /   Best time' : '')
         : pause
           ? 'Race paused'
-          : points(START_ALTITUDE) + ' m   /   Alpine circuit'
+          : points(START_ALTITUDE) + ' m   /   ' + activeTrail.difficulty
     );
     this.get('h1').innerHTML = over
       ? ['', '1st', '2nd', '3rd', '4th', '5th'][r.rank] + ' <em>Place</em>'
       : pause
         ? 'Hold <em>up</em>'
         : 'Summit <em>3D</em>';
+    this.get('#map').hidden = pause;
+    str(this.get('#map span'), activeTrail.name);
+    this.get('#map .stars').innerHTML = stars(record.stars);
+    this.get('#map').setAttribute('aria-label', activeTrail.name + ', open trail map');
+    const briefing = r.player.grind
+      ? 'Tap against the lean. Jump in the gold zone for a rail pop.'
+      : 'Link wide turns to charge boost. Aim at cyan arrows for rails or blue flags for spins.';
     str(
       this.get('.pitch p'),
       over
-        ? r.gateCount +
-            ' gates  ·  ' +
-            r.grabs +
-            ' grabs  ·  ' +
-            r.checks +
-            ' checks  ·  ' +
-            Math.round(r.topSpeed * 3.6) +
-            ' km/h peak'
+        ? r.gateCount + ' gates  ·  ' + r.grinds + ' rails  ·  ' + r.grabs + ' grabs  ·  ' + r.checks + ' checks'
         : pause
-          ? 'Hit a nearby rival to counter. Hold a direction and grab early off a ramp to spin.'
-          : 'Five riders. 1.2 km of open mountain. Thread the orange gates for boost and launch between the blue lines.'
+          ? briefing
+          : activeTrail.description + ' Ride cyan rails or launch off blue ramps.'
     );
     str(this.get('.primary'), over ? 'Ride again' : pause ? 'Resume' : 'Drop in  ›');
+    const goal = goals[activeTrail.id].find((_, i) => !(record.stars & (1 << i)));
+    const progress = complete ? 'All three stars earned' : 'Next star   /   ' + goal?.label;
+    const score = best ? 'Best score   /   ' + points(best) : '';
+    const reward =
+      latest.length === 1
+        ? 'Star earned   /   ' + latest[0].label
+        : latest.length + ' stars earned   /   ' + (complete ? 'Trail complete' : 'See trail map');
+    const status = goals[activeTrail.id]
+      .map((g, i) => (record.stars & (1 << i) ? '★ ' + g.label : g.progress(r)))
+      .join('  ·  ');
+    str(this.get('.repeat'), over && latest.length ? reward : pause ? status : score || progress);
+    this.get('#ghostMode').hidden = !record.time || pause;
     str(
-      this.get('.repeat'),
-      best ? 'Best score   /   ' + points(best) : touch ? 'Tap Drop in to race' : 'Enter to start'
+      this.get('#ghostMode'),
+      (record.seed !== r.seed ? 'Race best ghost' : this.ghostOn ? 'Ghost on' : 'Ghost off') +
+        '  /  ' +
+        formatTime(record.time)
     );
     if (!pause) {
       this.until = 0;
@@ -132,7 +164,7 @@ export class Interface {
       str(this.get('.callout small'), e.hint ?? (r.combo > 1 && e.points ? r.combo + ' × Flow' : ''));
     }
   }
-  update(r: SummitRun, cam: Camera, count: number, reduced: boolean) {
+  update(r: SummitRun, cam: Camera, count: number, reduced: boolean, ghost?: Racer) {
     const p = r.player,
       t = r.time;
     str(this.get('#place'), String(r.rank));
@@ -149,12 +181,24 @@ export class Interface {
     str(this.get('#percent'), Math.floor(r.meter) + '%');
     str(
       this.get('#energy'),
-      r.boosting ? 'Boosting' : p.tuck > 0.6 ? 'Tuck' : r.draft > 0.55 ? 'Drafting' : p.powder ? 'Powder' : 'Boost'
+      p.grind
+        ? 'Rail slide'
+        : r.carving.pulse > 0
+          ? 'Linked × ' + r.carving.chain
+          : r.boosting
+            ? 'Boosting'
+            : p.tuck > 0.6
+              ? 'Tuck'
+              : r.draft > 0.55
+                ? 'Drafting'
+                : p.powder
+                  ? 'Powder'
+                  : 'Boost'
     );
-    this.get('.pace').classList.toggle('hot', r.boosting || r.draft > 0.55);
+    this.get('.pace').classList.toggle('hot', r.boosting || r.draft > 0.55 || r.carving.pulse > 0);
     this.get('#charge').style.transform = 'scaleX(' + r.meter / 100 + ')';
     str(this.get('.count'), count > 0 ? String(Math.ceil(count)) : t < 0.5 ? 'Go!' : '');
-    this.get('.callout').hidden = this.until < t || count > 0 || !this.until;
+    this.get('.callout').hidden = !!p.grind || this.until < t || count > 0 || !this.until;
     if (!reduced) this.get('.flash').style.opacity = String(Math.max(0, 1 - (t - this.hitAt) * 3));
     const target = r.target,
       mark = this.get('.target');
@@ -171,9 +215,38 @@ export class Interface {
     const action = touch ? 'Tap Hit' : 'F';
     const jump = touch ? 'Tap Jump' : 'Space';
     const lip = r.nextLip;
+    const clock = this.get('#ghostGap');
+    clock.hidden = !ghost || !!count || t < 0.7;
+    if (ghost) {
+      const gap = Math.round(p.d - ghost.d);
+      clock.classList.toggle('ahead', gap > 0);
+      str(
+        clock,
+        ghost.finish
+          ? 'Ghost finished'
+          : 'vs ghost  /  ' + (gap === 0 ? 'Even' : Math.abs(gap) + ' m ' + (gap > 0 ? 'ahead' : 'behind'))
+      );
+    }
+    const balance = this.get('.balance');
+    balance.hidden = !p.grind;
+    const rail = rails.find((a) => a.start > p.d);
     let msg = '';
     if (count > 0) msg = 'Ride through orange gates to charge boost';
-    else if (p.stun) msg = 'Recovering';
+    else if (p.grind) {
+      const { progress, sweet, balance: lean } = p.grind;
+      const danger = Math.abs(lean) > 0.5;
+      balance.classList.toggle('sweet', sweet);
+      balance.classList.toggle('danger', danger && !sweet);
+      this.get('.balance-track i').style.left = 50 + 48 * lean + '%';
+      this.get('.rail-progress i').style.transform = 'scaleX(' + progress + ')';
+      str(this.get('#railLength'), Math.floor(progress * (p.grind.rail.end - p.grind.rail.start)) + ' m');
+      str(this.get('#balanceLabel'), sweet ? 'Gold zone' : danger ? 'Balance!' : 'Boardslide');
+      msg = sweet
+        ? jump + ' now  /  Rail pop'
+        : danger
+          ? 'Tap ' + (lean > 0 ? 'left' : 'right') + ' to balance'
+          : 'Keep the marker centred';
+    } else if (p.stun) msg = 'Recovering';
     else if (p.canBrace) msg = p.brace ? 'Knees bent  /  Ready to land' : jump + ' to stomp the landing';
     else if (p.air)
       msg = p.grab
@@ -187,16 +260,22 @@ export class Interface {
           : '';
     else if (r.threat)
       msg = (target === r.threat && !p.cooldown ? action + ' to counter' : 'Carve away') + '  /  ' + r.threat.name;
+    else if (rail && rail.start - p.d < 26 && Math.abs(rail.x - p.x) < 3.4) msg = 'Ride onto the cyan arrows';
     else if (lip && lip.d - p.d < 17 && Math.abs(lip.x - p.x) < 3.2)
       msg = lip.d - p.d < 3.8 ? jump + ' now!' : 'Jump at the lip for extra air';
     else if (target && !p.cooldown && t > 0.5) msg = action + '  /  Check ' + target.name;
     else if (r.draft > 0.55) msg = 'Slipstream  /  Charging boost';
     else if (p.powder) msg = 'Deep powder  /  Carve ' + (p.u > 0 ? 'left' : 'right');
+    else if (rail && rail.start - p.d < 65 && rail.start - p.d > 22 && p.speed > 12)
+      msg = rail.side === 1 ? 'Jump left   /   Rail right' : 'Rail left   /   Jump right';
     else if (r.time < 5.3) msg = touch ? 'Hold ‹ › to carve' : 'A D  /  Carve toward the gates';
     else if (!r.boosting && r.meter >= 60) msg = touch ? 'Hold Boost' : 'Hold Shift to boost';
     const tip = this.get('.tip');
     tip.hidden = !msg;
-    str(tip, msg);
+    str(this.get('.tip span'), msg);
+    tip.classList.toggle('gold', !!p.grind?.sweet);
+    if (r.threat) this.get('.tip i').style.transform = 'scaleX(' + r.warning / windup(r.threat) + ')';
+    this.get('[data-key=jump]').classList.toggle('gold', !!p.grind?.sweet);
     tip.classList.toggle('alert', !!r.threat && !p.air);
     str(
       this.get('[data-key=hit]'),

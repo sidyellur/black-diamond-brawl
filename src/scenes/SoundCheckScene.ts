@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { SCREEN_W } from '../config';
 import { getRaceAudio, type RaceAudio } from '../audio/RaceAudio';
 import { SOUND_KINDS, SOUNDS, type SoundGroup, type SoundKind } from '../audio/effects';
-import { renderMusic, renderRide, renderSound } from '../audio/render';
+import { renderGrind, renderMusic, renderRide, renderSound } from '../audio/render';
 import { UI } from '../render/palette';
 import { menuText } from '../frontend/menu';
 
@@ -10,8 +10,8 @@ const GROUP_COLOR: Record<SoundGroup, number> = {
   Combat: UI.accentWarn, Hurt: UI.accentBad, Movement: UI.accentInfo,
   Pickups: UI.accentGood, Speed: UI.inkHigh, Score: UI.accentGood
 };
-const COLS = 5;
-const CELL_W = 188;
+const COLS = 6;
+const CELL_W = 156;
 const CELL_H = 50;
 const GRID_X = 14;
 const GRID_Y = 62;
@@ -125,6 +125,6 @@ export class SoundCheckScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => { audio.stopMusic(); audio.ride(0); });
 
     // The measurement script renders the same recipes offline through this handle.
-    (window as unknown as { __audioLab: unknown }).__audioLab = { renderSound, renderMusic, renderRide, SOUNDS, SOUND_KINDS };
+    (window as unknown as { __audioLab: unknown }).__audioLab = { renderSound, renderMusic, renderRide, renderGrind, SOUNDS, SOUND_KINDS };
   }
 }

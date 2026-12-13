@@ -3,6 +3,7 @@ import { Preferences } from '@capacitor/preferences';
 
 export const STORAGE_KEYS = {
   summit: 'black-diamond-brawl:summit:v1',
+  summitTrails: 'black-diamond-brawl:summit-trails:v1',
   records: 'black-diamond-brawl:records:v1',
   recordsV4: 'black-diamond-brawl:records:v4',
   career: 'black-diamond-brawl:career:v1',

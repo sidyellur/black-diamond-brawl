@@ -14,7 +14,8 @@ export type SoundKind =
   | 'knockdown' | 'treeKnockout' | 'takeHit' | 'rockHit' | 'treeCrash' | 'wipeout' | 'bump'
   | 'jump' | 'trickLand' | 'land'
   | 'pickupPole' | 'pickupShield' | 'pickupWax' | 'pickupSnowball'
-  | 'boostStart' | 'boostEnd' | 'go' | 'nearMiss' | 'evade' | 'flowStep';
+  | 'boostStart' | 'boostEnd' | 'go' | 'nearMiss' | 'evade' | 'flowStep'
+  | 'railLock' | 'railExit' | 'railSlip' | 'carveLink' | 'rivalWarning';
 
 export interface PlayOptions {
   /** Scales the whole effect. 1 is nominal. */
@@ -311,6 +312,57 @@ export const SOUNDS: Record<SoundKind, SoundDef> = {
       v.tone('sine', f, f, 0, 0.16, 0.34, { attack: 0.003 });
       v.tone('triangle', f * 2, f * 2, 0, 0.12, 0.2);
       v.hit('highpass', 7000, 0, 0.02, 0.12);
+    }
+  },
+  railLock: {
+    label: 'RAIL LOCK', group: 'Movement', maxS: 0.45,
+    build: v => {
+      // The base slaps the tube a fraction before both steel edges engage.
+      v.tone('triangle', 340, 96, 0, 0.1, 0.38);
+      v.hit('bandpass', 1300, 0, 0.062, 0.57, { f1: 560, q: 0.9 });
+      v.hit('highpass', 3100, 0.014, 0.035, 0.36);
+      bell(v, 724, 0.014, 0.36, 0.29);
+      bell(v, 1674, 0.025, 0.2, 0.17);
+    }
+  },
+  railExit: {
+    label: 'RAIL RELEASE', group: 'Score', maxS: 0.65,
+    build: v => {
+      v.hit('bandpass', 1250, 0, 0.16, 0.42, { f1: 6200, q: 1.5 });
+      v.tone('triangle', 330, 880, 0.02, 0.18, 0.24, { attack: 0.02 });
+      bell(v, 880, 0.075, 0.28, 0.24);
+      bell(v, 1319, 0.14, 0.42, 0.25);
+    }
+  },
+  railSlip: {
+    label: 'RAIL SLIP', group: 'Hurt', maxS: 0.52,
+    build: v => {
+      v.hit('bandpass', 5300, 0, 0.22, 0.56, { f1: 850, q: 3, attack: 0.025 });
+      v.tone('triangle', 1370, 380, 0, 0.16, 0.17, { attack: 0.019 });
+      v.tone('triangle', 380, 118, 0.113, 0.19, 0.42);
+      v.hit('lowpass', 2600, 0.11, 0.32, 0.49, { f1: 340 });
+    }
+  },
+  carveLink: {
+    label: 'LINKED CARVE', group: 'Score', maxS: 0.4,
+    build: (v, o) => {
+      const chord = [440, 523.25, 659.25, 784, 880];
+      const note = chord[Math.max(0, Math.min(4, Math.floor(o.step ?? 1) - 1))];
+      // A short swish and a quiet pitch cue leave the next turn audible.
+      v.hit('bandpass', 1150, 0, 0.24, 0.32, { f1: 5300, q: 0.68, attack: 0.07 });
+      v.tone('sine', note, note, 0.055, 0.23, 0.18, { attack: 0.012 });
+      v.tone('sine', note * 1.5, note * 1.5, 0.097, 0.16, 0.12);
+    }
+  },
+  rivalWarning: {
+    label: 'RIVAL WINDUP', group: 'Combat', maxS: 0.32,
+    build: v => {
+      // Two short, rising pulses, with room for the player's counter.
+      for (const d of [0, 0.105]) {
+        v.hit('bandpass', 1600, d, 0.055, 0.23, { f1: 2900, q: 1.6 });
+        v.tone('square', 570, 760, d, 0.096, 0.15, { lowpass: 2100 });
+        v.tone('sine', 1140, 1520, d, 0.1, 0.09);
+      }
     }
   }
 };

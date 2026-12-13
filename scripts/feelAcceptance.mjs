@@ -191,20 +191,36 @@ try {
   for (const [label, options, touch] of [['touch', { hasTouch: true, isMobile: true, viewport: { width: 844, height: 390 } }, true], ['mouse', {}, false]]) {
     const { context, page } = await open('/?soundcheck=1', options);
     const kinds = await page.evaluate(() => window.__audioLab.SOUND_KINDS);
-    check(`Sound Check (${label}) lists ${kinds.length} sounds`, kinds.length >= 25);
+    check(`Sound Check (${label}) lists ${kinds.length} sounds`, kinds.length >= 32);
+    if (!touch) {
+      const [slow, fast, left, right] = await page.evaluate(async () => {
+        const power = (samples) => samples.reduce((sum, v) => sum + v * v, 0) / samples.length;
+        const stats = async (speed, lean) => {
+          const channels = await window.__audioLab.renderGrind(speed, lean);
+          const [l, r] = channels.map(c => power(c.subarray(4400, 32000)));
+          const tail = Math.max(...channels.map(c => power(c.subarray(40000))));
+          return { l, r, tail };
+        };
+        return [await stats(0.5, 0), await stats(1.2, 0), await stats(1, -0.9), await stats(1, 0.9)];
+      });
+      check('Rail scrape gets louder with speed', slow.l > 1e-6 && fast.l > slow.l * 1.5);
+      check('Rail scrape follows balance in stereo', left.l > left.r * 3 && right.r > right.l * 3);
+      check('Rail scrape ends once the board leaves steel', [slow, fast, left, right].every(c => c.tail < 1e-10));
+    }
     const box = await page.locator('canvas').boundingBox();
     const at = async (x, y) => {
       const px = box.x + box.width * x / 960, py = box.y + box.height * y / 540;
       if (touch) await page.touchscreen.tap(px, py); else await page.mouse.click(px, py);
     };
     const audio = () => page.evaluate(() => { const a = window.__game.scene.getScene('SoundCheckScene').audio; return { played: a.soundsPlayed, last: a.lastSound, running: a.isRunning, music: a.musicPlaying, level: a.musicLevel }; });
-    await at(106, 87); // first button: HIT
+    await at(88, 87); // first button: HIT
     await page.waitForFunction(() => window.__game.scene.getScene('SoundCheckScene').audio.soundsPlayed >= 1, null, { timeout: 10000 });
     check(`Sound Check (${label}): the first tap unlocks audio and plays HIT`, (await audio()).last === 'hit' && (await audio()).running);
     const before = (await audio()).played;
     for (let i = 1; i < kinds.length; i++) {
-      await at(14 + (i % 5) * 188 + 90, 62 + Math.floor(i / 5) * 56 + 25);
+      await at(14 + (i % 6) * 156 + 74, 62 + Math.floor(i / 6) * 56 + 25);
       await page.waitForTimeout(60);
+      assert.equal((await audio()).last, kinds[i], `Sound Check (${label}) plays ${kinds[i]} at its own target`);
     }
     const after = await audio();
     check(`Sound Check (${label}): every button plays its sound (${after.played - before} of ${kinds.length - 1})`, after.played - before === kinds.length - 1);
