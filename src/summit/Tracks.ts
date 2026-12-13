@@ -1,177 +1,161 @@
 import * as T from 'three';
 import { height, smooth } from './course';
-import { mulberry32 } from '../track/prng';
+import { Spray } from './Spray';
 import type { Racer } from './run';
 
-function puff() {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 64;
-  const c = canvas.getContext('2d')!;
-  const fade = c.createRadialGradient(32, 32, 0, 32, 32, 32);
-  fade.addColorStop(0, '#fff');
-  fade.addColorStop(0.4, 'rgba(255,255,255,.53)');
-  fade.addColorStop(1, 'rgba(255,255,255,0)');
-  c.fillStyle = fade;
-  c.fillRect(0, 0, 64, 64);
-  return new T.CanvasTexture(canvas);
-}
-const COUNT = 220;
+const RIDERS = 5;
+const SEGMENTS = 96;
+const QUADS = RIDERS * (SEGMENTS + 1);
 
-// Ballistic plumes are simulated in world coordinates so they stay on the
-// outside edge of the turn after the camera and board have moved on.
+function trace() {
+  return { d: -100, x: 0, width: 0, edge: 0, pressure: 0, slot: 0, load: 0, joined: false };
+}
+
+// Every board leaves a compressed strip flanked by a cut edge and a bank
+// of displaced snow. Keep a short rolling history, independent of run length.
+// The last five quads share the draw and carry the contact shadows.
 export class Tracks {
   readonly root = new T.Group();
-  private readonly rng = mulberry32(89);
-  private readonly p = new Float32Array(COUNT * 3);
-  private readonly v = new Float32Array(COUNT * 3);
-  private readonly size = new Float32Array(COUNT);
-  private readonly life = new Float32Array(COUNT);
-  private readonly cloud: T.Points;
-  private readonly trail: T.BufferGeometry;
-  private readonly cuts = new Float32Array(5 * 96 * 18);
-  private readonly traces = Array.from({ length: 5 }, () => ({ x: 0, d: -100, slot: 0, load: 0 }));
-  private slot = 0;
-  private readonly shade: T.Mesh[] = [];
+  private readonly spray = new Spray();
+  private readonly traces = Array.from({ length: RIDERS }, trace);
+  private readonly positions = new T.BufferAttribute(new Float32Array(QUADS * 12), 3).setUsage(T.DynamicDrawUsage);
+  private readonly imprint = new T.BufferAttribute(new Float32Array(QUADS * 16), 4).setUsage(T.DynamicDrawUsage);
+
   constructor() {
-    const tex = puff();
     const geo = new T.BufferGeometry();
-    geo.setAttribute('position', new T.BufferAttribute(this.p, 3));
-    geo.setAttribute('size', new T.BufferAttribute(this.size, 1));
+    geo.setAttribute('position', this.positions);
+    geo.setAttribute('imprint', this.imprint);
+    const indices: number[] = [];
+    for (let i = 0; i < QUADS * 4; i += 4) indices.push(i, i + 1, i + 2, i + 2, i + 1, i + 3);
+    geo.setIndex(indices);
     const mat = new T.ShaderMaterial({
-      uniforms: { tex: { value: tex }, pixels: { value: 540 } },
       transparent: true,
       depthWrite: false,
-      vertexShader: `attribute float size; uniform float pixels;
-        void main(){vec4 p=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*p;
-          gl_PointSize=min(80.,pixels*size/max(.5,-p.z));if(size<=0.)gl_Position=vec4(2.,2.,2.,1.);}`,
-      fragmentShader: `uniform sampler2D tex;
-        void main(){gl_FragColor=vec4(.95,.99,1.,texture2D(tex,gl_PointCoord).a*.76);}`
+      side: T.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+      vertexShader: `
+        attribute vec4 imprint;
+        varying vec4 stamp;
+        void main() {
+          vec4 p = modelViewMatrix * vec4(position,1.);
+          stamp = vec4(imprint.xy, imprint.z*(1.-smoothstep(14.,42.,-p.z)),imprint.w);
+          gl_Position = projectionMatrix * p;
+        }`,
+      fragmentShader: `
+        varying vec4 stamp;
+        void main(){
+          if (stamp.z < 0.) {
+            float shade = max(0., 1.-dot(stamp.xy,stamp.xy));
+            gl_FragColor = vec4(.095,.18,.29,-stamp.z*shade*shade);
+            return;
+          }
+          float v = stamp.y;
+          float x = stamp.x + .021*sin(v*26.) + .03*sin(v*9.);
+          float u = abs(x);
+          float edge = clamp(1.+x*stamp.w*1.7,.08,1.35);
+          float grooves = .54+.12*sin(u*84.+v*.72)+.09*sin(u*37.);
+          float cut = 1.-smoothstep(.02,.13,abs(u-.56));
+          float berm = 1.-smoothstep(.0,.16,abs(u-.77));
+          float depth = .42*grooves*(1.-smoothstep(.35,.76,u))+.41*cut;
+          vec3 color = mix(vec3(.28,.44,.62),vec3(1.),berm);
+          gl_FragColor = vec4(color,(depth+.82*berm)*stamp.z*edge);
+        }`
     });
-    this.cloud = new T.Points(geo, mat);
-    this.cloud.frustumCulled = false;
-    this.root.add(this.cloud);
-    this.trail = new T.BufferGeometry();
-    this.trail.setAttribute('position', new T.BufferAttribute(this.cuts, 3));
-    const marks = new T.Mesh(
-      this.trail,
-      new T.MeshBasicMaterial({
-        color: 0x51799d,
-        transparent: true,
-        opacity: 0.23,
-        side: T.DoubleSide,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1
-      })
-    );
-    marks.frustumCulled = false;
-    this.root.add(marks);
-    for (let i = 0; i < 5; i++) {
-      const s = new T.Mesh(
-        new T.PlaneGeometry(1.4, 2.7),
-        new T.MeshBasicMaterial({
-          color: 0x192f4d,
-          transparent: true,
-          map: tex,
-          depthWrite: false,
-          polygonOffset: true,
-          polygonOffsetFactor: -2
-        })
-      );
-      this.root.add(s);
-      this.shade.push(s);
-    }
+    mat.forceSinglePass = true;
+    const decals = new T.Mesh(geo, mat);
+    decals.frustumCulled = false;
+    decals.renderOrder = 2;
+    this.root.add(decals, this.spray.cloud);
   }
 
   reset() {
-    this.cuts.fill(0);
-    this.life.fill(0);
-    for (const t of this.traces) {
-      t.d = -100;
-      t.load = 0;
-    }
+    this.positions.array.fill(0);
+    for (const t of this.traces) Object.assign(t, trace());
+    this.spray.reset();
   }
-  tick(racers: Racer[], dt: number, px: number, reduced: boolean) {
-    (this.cloud.material as T.ShaderMaterial).uniforms.pixels.value = px;
+
+  // Reuse the trailing pair of vertices verbatim so adjacent strips
+  // meet cleanly through turns. Split long frame intervals on steep bumps.
+  private cut(r: Racer, x: number, d: number) {
+    const t = this.traces[r.id];
+    const dist = d - t.d;
+    if (dist >= 0 && dist < 0.19) return;
+    const skid = Math.max(Number(r.braking), r.contact.force, Math.min(1, r.stun * 3));
+    const edge = Math.abs(r.edge);
+    const w = 0.192 - edge * 0.048 + skid * 0.28 + r.load * 0.14 + Number(r.powder) * 0.08;
+    const intensity = 0.38 + 0.34 * edge + 0.15 * skid + 0.12 * r.load;
+    if (dist > 0 && dist < 4) {
+      const count = Math.ceil(dist / 0.7);
+      for (let j = 1; j <= count; j++) {
+        const fraction = j / count;
+        const cx = t.x + (x - t.x) * fraction;
+        const cd = t.d + dist * fraction;
+        const width = t.width + (w - t.width) * fraction;
+        const k = 4 * (SEGMENTS * r.id + t.slot);
+        const previous = 4 * (SEGMENTS * r.id + ((t.slot + SEGMENTS - 1) % SEGMENTS)) + 2;
+        if (j === 1 && !t.joined) {
+          this.positions.setXYZ(k, t.x - t.width, height(t.x - t.width, t.d) + 0.018, -t.d);
+          this.positions.setXYZ(k + 1, t.x + t.width, height(t.x + t.width, t.d) + 0.018, -t.d);
+          this.imprint.setXYZW(k, -1, t.d, t.pressure, t.edge);
+          this.imprint.setXYZW(k + 1, 1, t.d, t.pressure, t.edge);
+        } else {
+          this.positions.copyAt(k, this.positions, previous);
+          this.positions.copyAt(k + 1, this.positions, previous + 1);
+          this.imprint.copyAt(k, this.imprint, previous);
+          this.imprint.copyAt(k + 1, this.imprint, previous + 1);
+        }
+        this.positions.setXYZ(k + 2, cx - width, height(cx - width, cd) + 0.018, -cd);
+        this.positions.setXYZ(k + 3, cx + width, height(cx + width, cd) + 0.018, -cd);
+        this.imprint.setXYZW(k + 2, -1, cd, intensity, r.edge);
+        this.imprint.setXYZW(k + 3, 1, cd, intensity, r.edge);
+        t.slot = (t.slot + 1) % SEGMENTS;
+      }
+    }
+    t.x = x;
+    t.d = d;
+    t.width = w;
+    t.pressure = intensity;
+    t.edge = r.edge;
+    t.joined = dist > 0 && dist < 4;
+  }
+
+  tick(racers: Racer[], dt: number, px: number, reduced: boolean, visibleMask = 31) {
     for (const r of racers) {
-      const { x, d, id } = r,
-        t = this.traces[id];
-      const s = this.shade[id];
-      const y = height(x, d);
-      s.position.set(x, y + 0.045, -d);
+      const { x, d, id } = r;
+      const t = this.traces[id];
+      const k = 4 * (RIDERS * SEGMENTS + id);
       const slope = (height(x, d + 0.8) - height(x, d - 0.8)) / 1.6;
-      s.rotation.set(-Math.PI / 2 + Math.atan(slope), 0, -r.vx * 0.04);
-      (s.material as T.MeshBasicMaterial).opacity = 0.66 - smooth(0, 2, r.clearance) * 0.54;
+      const bank = (height(x + 0.45, d) - height(x - 0.45, d)) / 0.9;
+      const yaw = 0.19 - Math.atan2(r.vx, r.speed) * 1.38 - r.edge * 0.15 + r.contact.kick * 0.22;
+      const cos = Math.cos(yaw),
+        sin = Math.sin(yaw);
+      const visible = !!(visibleMask & (1 << id));
+      const shade = !visible ? 0 : -0.68 + smooth(0, 2, r.clearance) * 0.58;
+      const y = height(x, d) + 0.043;
+      for (let j = 0; j < 4; j++) {
+        const side = j % 2 ? 1 : -1;
+        const end = j < 2 ? -1 : 1;
+        const dx = 0.72 * cos * side + 1.3 * sin * end;
+        const dz = -0.72 * sin * side + 1.3 * cos * end;
+        this.positions.setXYZ(k + j, x + dx, y - dz * slope + dx * bank, -d + dz);
+        this.imprint.setXYZW(k + j, side, end, shade, 0);
+      }
       if (r.air || r.grind) {
         t.d = -100;
+        t.load = 0;
         continue;
       }
-      const w = 0.095 + 0.1 * Math.abs(r.edge);
-      if (d - t.d > 0.14) {
-        if (d - t.d < 2) {
-          const k = 18 * (96 * id + t.slot);
-          const y0 = height(t.x, t.d) + 0.025;
-          this.cuts.set(
-            [
-              t.x - w,
-              y0,
-              -t.d,
-              t.x + w,
-              y0,
-              -t.d,
-              x + w,
-              y + 0.025,
-              -d,
-              t.x - w,
-              y0,
-              -t.d,
-              x + w,
-              y + 0.025,
-              -d,
-              x - w,
-              y + 0.025,
-              -d
-            ],
-            k
-          );
-          t.slot = (t.slot + 1) % 96;
-        }
-        t.x = x;
-        t.d = d;
-      }
-      const land = r.load > t.load + 0.25;
-      t.load = r.load;
-      if (dt <= 0 || reduced || Math.abs(d - racers[0].d) > 29) continue;
-      const edge = Math.abs(r.edge),
-        power = 0.2 + edge + (r.powder ? 0.5 : 0) + r.stun;
-      const amount = land ? 34 : Math.floor((id ? 27 : 129) * dt * power + this.rng());
-      for (let j = 0; j < amount; j++) {
-        const n = this.slot++ % COUNT,
-          i = n * 3,
-          side = land ? (this.rng() - 0.5) * 2 : -r.edge;
-        this.p[i] = x + (this.rng() - 0.5) * 0.24;
-        this.p[i + 1] = y + 0.075;
-        this.p[i + 2] = 0.6 - d;
-        this.v[i] = side * (2 + this.rng() * 4) + this.rng() - 0.5;
-        this.v[i + 1] = 1 + this.rng() * (land ? 4 : power * 3);
-        this.v[i + 2] = -r.speed * (0.3 + this.rng() * 0.46);
-        this.life[n] = 0.2 + this.rng() * 0.38;
-      }
+      if (!dt || r.finish) continue;
+      this.cut(r, x + 0.34 * sin, d - 0.34 * cos);
+      const force = Math.max(r.load, r.contact.force);
+      const burst = force > t.load + 0.17 ? force : 0;
+      t.load = force;
+      const proximity = 1 - smooth(14, 34, Math.abs(d - racers[0].d));
+      if (visible && !reduced && proximity) this.spray.emit(r, dt, slope, bank, yaw, burst, proximity);
     }
-    for (let n = 0; n < COUNT; n++) {
-      const i = n * 3;
-      if (this.life[n] <= 0) {
-        this.size[n] = 0;
-        continue;
-      }
-      this.life[n] -= dt;
-      for (let j = 0; j < 3; j++) this.p[i + j] += this.v[i + j] * dt;
-      this.v[i + 1] -= 10 * dt;
-      this.size[n] = (n % 3 === 0 ? 0.44 : 0.1) * smooth(0, 0.24, this.life[n]);
-    }
-    this.trail.attributes.position.needsUpdate = true;
-    this.cloud.geometry.attributes.position.needsUpdate = true;
-    this.cloud.geometry.attributes.size.needsUpdate = true;
+    this.positions.needsUpdate = this.imprint.needsUpdate = true;
+    this.spray.advance(dt, px, reduced);
   }
 }

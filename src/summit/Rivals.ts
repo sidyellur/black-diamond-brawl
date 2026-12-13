@@ -1,5 +1,6 @@
 import { center, clamp, gates, LENGTH, lips, smooth } from './course';
 import type { Racer, SummitRun } from './run';
+import { reach } from './Contact';
 import { rails, railX } from './railsModel';
 
 // Aligned with the Cup roster: Nova, Slate, Frost, Ember. Times are in seconds.
@@ -17,16 +18,17 @@ export const windup = (r: Racer) => plans[r.id].windup;
 export function checkTarget(run: SummitRun): Racer | null {
   const p = run.player;
   let nearest: Racer | null = null;
-  const reach = 3.45;
-  let best = reach;
+  let best = 1;
   for (const r of run.racers) {
     if (!r.id || r.finish || r.immune || r.air || r.stun) continue;
-    const dist = Math.hypot((r.x - p.x) * 1.1, r.d - p.d);
-    if (dist >= reach) continue;
+    const dist = reach(p, r);
+    if (dist >= 1) continue;
     if (r === run.threat) return r;
-    if (dist < best) {
+    // Lean towards the intended shoulder to choose between two riders.
+    const priority = dist - 0.24 * Math.max(0, Math.sign(r.x - p.x) * p.edge);
+    if (priority < best) {
       nearest = r;
-      best = dist;
+      best = priority;
     }
   }
   return nearest;
@@ -57,7 +59,7 @@ function line(run: SummitRun, r: Racer) {
       if (Math.abs(gap) < 9) {
         const side = r.x < p.x ? -1 : 1;
         const tell = run.threat === r ? smooth(0.48, 0.88, run.warning) : 0;
-        return p.u + side * (1.7 + 0.6 * tell);
+        return p.u + side * (1.27 + 0.48 * tell);
       }
       return 1 + 2.9 * offset;
     }
@@ -76,6 +78,15 @@ function line(run: SummitRun, r: Racer) {
 
 export function steerRival(run: SummitRun, r: Racer): number {
   let target = line(run, r);
+  const player = run.player;
+  const attacking = run.threat === r;
+  if (attacking) {
+    // Commit the inside shoulder near the end of the tell. No tracking
+    // through an evade, even if the opponent carves back towards us.
+    const side = Math.sign(r.x - player.x || 1);
+    const close = (1 - smooth(0.06, 0.54, run.warning)) * (1 - smooth(1.5, 2.2, Math.abs(r.u - player.u)));
+    target += close * (player.u + side * 0.92 - target);
+  }
   const cross = (center(r.d + 1) - center(r.d - 1)) * 0.5 * r.speed;
   for (const other of run.racers) {
     if (other === r || other.air || other.finish || Math.abs(other.d - r.d) > 3.5) continue;
@@ -83,7 +94,8 @@ export function steerRival(run: SummitRun, r: Racer): number {
     const dx = r.x - other.x;
     const side = Math.sign(dx || r.id - other.id);
     const room = (1 - smooth(1.4, 3.5, Math.abs(other.d - r.d))) * (1 - smooth(2, 3.5, Math.abs(dx)));
-    const intrusion = (other.u - target) * side + 1.84;
+    const space = attacking && other === player ? 0.98 : 1.34;
+    const intrusion = (other.u - target) * side + space;
     if (intrusion > 0) target += side * intrusion * room;
   }
   // Reserve the outer approach for the player's grind. Look a few board
@@ -147,11 +159,19 @@ export function rivalForce(run: SummitRun, r: Racer, dt: number): number {
   if (!r.surge) {
     const charge = plan.charge + (wake ? 0.17 : 0) + (r.id === 4 && r.grab ? 0.085 : 0);
     r.reserve = Math.min(1, r.reserve + dt * charge);
-    if (!r.air && r.reserve === 1 && (gap > plan.chase || (r.id === 1 && wake && gap > 1))) {
+    const lastChance = r.d > LENGTH - 580 && gap > -2;
+    const closing = wake && gap > 1;
+    if (!r.air && r.reserve === 1 && (gap > plan.chase || closing || lastChance)) {
       r.reserve = 0;
       r.surge = plan.burst;
     }
   }
   r.surge = Math.max(0, r.surge - dt);
+  // Slate uses the draft to stalk the player's shoulder, then commits on
+  // the tell. Other riders carry speed as they come through.
+  if (r.id === 2 && gap < 12) {
+    const pace = 0.5 * gap + 0.88 * (run.player.speed - r.speed);
+    return runout * clamp(pace, -0.72 - 1.28 * smooth(12, 17, r.speed), r.surge > 0 ? 4.85 : 2.55);
+  }
   return runout * (r.surge > 0 ? 4.85 : clamp((gap - 4) / 14, -0.72, 2.55) + (wake ? 0.65 : 0));
 }

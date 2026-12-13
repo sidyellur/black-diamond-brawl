@@ -152,14 +152,20 @@ export class Forest {
       plant(h.x, h.d, tree, tree ? 7.25 + h.r * 4.2 : h.r, true);
     }
     // Summit Ridge mixes stands and wind breaks. Timber and Glacier keep
-    // their own alpine character through all four sections.
+    // their own alpine character through all sections.
     for (let d = -16; d < length + 66; d += 6) {
       for (const sign of [-1, 1]) {
         for (let x = 16.7; x < 85; x += 6) {
           const u = x + rng() * 5.8,
             v = d + rng() * 5.8;
-          const deep = activeTrail.id === 'timber' || (activeTrail.id === 'ridge' && v >= 286 && v < 610);
-          const glacier = alpine || (activeTrail.id === 'ridge' && v >= 610 && v < 925);
+          const deep =
+            activeTrail.id === 'timber' ||
+            (activeTrail.id === 'ridge' &&
+              ((v >= 286 && v < 610) || (v > 2100 && v < 2420) || (v > 3110 && v < 3380)));
+          const glacier =
+            alpine ||
+            (activeTrail.id === 'ridge' &&
+              ((v >= 610 && v < 925) || (v > 1770 && v < 2050) || (v > 2700 && v < 2870)));
           const thicket = Math.sin(v / 25 + sign * 1.3) * Math.cos(u / 18 + v / 51);
           const rock = alpine || rng() < (glacier ? 0.48 : 0.082);
           const density = (deep ? 0.98 : glacier ? 0.23 : 0.63) + thicket * 0.44;

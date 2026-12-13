@@ -54,10 +54,15 @@ const snow = 0xf3faff,
   steel = 0x4c606f,
   dark = 0x182532;
 const liftX = -28;
-const lodges = [62, 241, 412, 599, 813, 957, 1137].map((d, i) => {
-  const side = i % 2 ? -1 : 1;
-  return { d, x: center(d) + side * 25, side };
-});
+const lodges = [
+  62, 241, 412, 599, 813, 957, 1137, 1362, 1538, 1716, 1850, 2058, 2276, 2507, 2726, 2903, 3033, 3070, 3112, 3167,
+  3222, 3288, 3487, 3580
+]
+  .filter((d) => d < LENGTH)
+  .map((d, i) => {
+    const side = i % 2 ? -1 : 1;
+    return { d, x: center(d) + side * 25, side };
+  });
 
 // Forest leaves room for the cable corridor and the approach to each chalet.
 export function inClearing(x: number, d: number) {

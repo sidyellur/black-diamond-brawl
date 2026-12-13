@@ -10,6 +10,7 @@ import {
   Quaternion,
   Vector3
 } from 'three';
+import type { Grab } from './Freestyle';
 
 type Vec = [number, number, number];
 // Height, left/right radius, front/back radius, front offset, lateral offset.
@@ -656,13 +657,80 @@ export interface BoarderPose {
   swing?: number;
   swingSide?: number;
   tail?: boolean;
+  trick?: Grab;
+  /** Blend weights. Recoil is signed, in the direction of the impulse. */
+  flip?: number;
+  brace?: number;
+  preload?: number;
+  recoil?: number;
+  grind?: number;
 }
 
-const up = new Vector3(0, 1, 0);
+interface Reach {
+  lead: boolean;
+  hip: Vec;
+  chest: Vec;
+  gaze: Vec;
+  hand: Vec;
+  elbow: Vec;
+  free: Vec;
+}
 
+// Targets are in the board's frame, nose at -Z, toes toward +X. Pull the
+// deck to the hand with the knees and torso first. 'free' is relative to
+// the opposite shoulder so the counterbalancing arm follows the twist.
+const reaches: Record<Grab, Reach> = {
+  indy: {
+    lead: false,
+    hip: [-0.17, 0.491, 0.055],
+    chest: [1.04, 1.89, 0.2],
+    gaze: [0.52, 2.46, 0.04],
+    hand: [0.147, 0.04, 0.021],
+    elbow: [1, -0.1, -0.35],
+    free: [-0.28, 0.23, -0.44]
+  },
+  tail: {
+    lead: false,
+    hip: [-0.225, 0.55, 0.218],
+    chest: [0.76, 1.24, 0.69],
+    gaze: [0.46, 1.98, 0.21],
+    hand: [0, 0.075, 0.767],
+    elbow: [-0.1, 0.15, 1],
+    free: [0.22, 0.14, -0.506]
+  },
+  nose: {
+    lead: true,
+    hip: [-0.21, 0.55, -0.21],
+    chest: [0.76, 1.9, -0.69],
+    gaze: [0.35, 2.78, -0.2],
+    hand: [0, 0.076, -0.773],
+    elbow: [-0.1, 0.15, -1],
+    free: [-0.12, 0.26, 0.49]
+  },
+  melon: {
+    lead: true,
+    hip: [-0.246, 0.426, -0.032],
+    chest: [0.82, 2.5, -0.13],
+    gaze: [0.31, 3.04, 0.1],
+    hand: [-0.143, 0.032, -0.085],
+    elbow: [-1, 0, 0.38],
+    free: [0.45, 0.03, 0.32]
+  },
+  method: {
+    lead: true,
+    hip: [-0.17, 0.55, 0.013],
+    chest: [-0.125, 1.96, -0.964],
+    gaze: [-0.04, 2.68, -0.5],
+    hand: [-0.148, 0.035, -0.152],
+    elbow: [-1, 0.1, -0.21],
+    free: [0.5, 0.091, 0.28]
+  }
+};
+
+const up = new Vector3(0, 1, 0);
 /** Articulated rider in board coordinates. The host owns all root transforms.
  * Legs are solved from fixed bindings and a moving pelvis. Arms use the same
- * two-link construction to bring the trailing hand to the toe edge in flight. */
+ * two-link construction to reach the chosen edge or tip with the correct hand. */
 export class Boarder {
   readonly root = new Group();
   private readonly torso: Mesh;
@@ -676,6 +744,7 @@ export class Boarder {
   private readonly bend = new Vector3();
   private readonly axis = new Vector3();
   private readonly q = new Quaternion();
+  private readonly angle = new Euler();
 
   constructor(jacket = 0xfa5518, board = 0x20cbdb, low = false) {
     const fabric = new MeshStandardMaterial({ vertexColors: true, roughness: 0.84 });
@@ -720,59 +789,86 @@ export class Boarder {
     mesh.quaternion.setFromUnitVectors(up, this.axis.normalize());
   }
 
-  private solve(upper: Mesh, lower: Mesh, length: number) {
+  private solve(upper: Mesh, lower: Mesh, length: number, glove = 0) {
+    // A grab constrains the palm instead of the wrist. Solve two rigid
+    // segments of different lengths and place the wrist back up the arm.
     const d = this.direction.subVectors(this.b, this.a).normalize();
-    const extension = this.a.distanceTo(this.b);
-    const span = Math.min(extension, length * 1.994);
-    this.b.copy(this.a).addScaledVector(d, span);
-    const radius = Math.sqrt(length * length - span * span * 0.25);
+    const span = Math.min(this.a.distanceTo(this.b), length * 1.994 + glove);
+    const elbow = span * 0.5 - (glove * (2 * length + glove)) / (2 * Math.max(span, 0.001));
+    const radius = Math.sqrt(Math.max(0, length * length - elbow * elbow));
     this.bend.addScaledVector(d, -d.dot(this.bend)).normalize();
-    this.joint.copy(this.a).lerp(this.b, 0.5).addScaledVector(this.bend, radius);
+    this.joint.copy(this.a).addScaledVector(d, elbow).addScaledVector(this.bend, radius);
+    this.b.copy(this.a).addScaledVector(d, span);
+    if (glove) this.b.lerp(this.joint, glove / (length + glove));
     this.link(upper, this.joint, this.a, length);
     this.link(lower, this.b, this.joint, length);
   }
 
   pose(p: BoarderPose): void {
-    const { time, edge, tuck, air, load, grab, wipe } = p;
-    const phase = 1 - Math.min(1, Math.max(0, p.swing ?? 0));
-    const thrust = phase === 1 ? 0 : Math.pow(Math.sin(phase * Math.PI), 1.4);
-    const tail = p.tail ? grab : 0;
+    const { time, air, load, grab, flip = 0, brace = 0, preload = 0, grind = 0 } = p;
+    const reach = reaches[p.trick ?? (p.tail ? 'tail' : 'indy')];
+    const edge = p.edge * (1 - 0.85 * air);
+    const tuck = p.tuck * (1 - air);
     const sideSign = Math.sign(p.swingSide || edge || 1);
-    // Dip into the wind-up, drive the shoulder through, then recover.
-    const check = sideSign * thrust * (phase < 0.28 ? -1 + phase * 7 : 1);
+    const swing = Math.min(1, Math.max(0, p.swing ?? 0));
+    const kick = p.recoil ?? 0;
+    // Attacker and victim move on the same frame. A glancing impact
+    // without a swing still pushes the receiver's arms out for balance.
+    const driving = swing > 0 && kick * sideSign < 0;
+    const recoil = driving ? kick * 0.38 : kick;
+    const impact = Math.abs(recoil);
+    const wipe = p.wipe * (1 - impact);
+    const phase = 1 - swing * (driving ? 0.64 : 1);
+    // A warning takes up the first 13% of the check. Pull back, plant,
+    // then drive one shoulder through as the other arm opens for balance.
+    const coil = phase < 0.27 ? Math.sin((Math.PI * phase) / 0.27) : 0;
+    const thrust = phase <= 0.15 || phase >= 1 ? 0 : Math.sin(Math.PI * ((phase - 0.15) / 0.85) ** 0.76) ** 1.5;
+    const check = sideSign * (thrust - coil * 0.22);
     const cruise = Math.min(1, p.speed / 18);
     const absorb = Math.min(
       1,
-      Math.max(air * 0.51 + grab * 0.49, tuck * 0.69, load * 0.94, Math.abs(edge) * 0.53, wipe)
+      Math.max(
+        air * 0.49 + flip * 0.51,
+        tuck * 0.69,
+        load,
+        preload * 0.94,
+        Math.abs(edge) * 0.53,
+        wipe,
+        0.62 * grind,
+        0.85 * impact,
+        0.6 * coil
+      )
     );
     const vibration = (Math.sin(time * 9) + Math.sin(time * 13.5) * 0.38) * 0.011 * cruise * (1 - air);
     const flex = Math.sin(time * 2.8) * 0.012 + vibration;
     const hip = this.hips.position.set(
-      -0.092 + edge * 0.15 - absorb * 0.064 - grab * 0.035 - wipe * 0.15 + 0.07 * check,
-      0.87 - absorb * 0.277 + flex - grab * 0.092 - wipe * 0.29 - thrust * 0.052,
-      -0.023 - tuck * 0.047 - grab * 0.038 + wipe * 0.088 + tail * 0.13
+      -0.092 + edge * 0.15 - absorb * 0.064 - wipe * 0.15 + 0.105 * check + recoil * 0.08,
+      0.87 - absorb * 0.305 + flex - wipe * 0.24 - thrust * 0.05 - flip * 0.081 + brace * 0.064,
+      -0.023 - tuck * 0.047 + wipe * 0.088 - preload * 0.052 + coil * 0.046
     );
+    if (grab) hip.lerp(this.axis.set(...reach.hip), grab);
     this.hips.rotation.set(0, 1.76, -0.066 * edge, 'YXZ');
     this.torso.position.copy(hip);
-    const yaw = 2.11 + tuck * 0.26 - grab * 0.34 - edge * 0.069 + check * 0.375 - tail * 0.69;
+    const yaw = 2.11 + tuck * 0.26 - edge * 0.069 + Math.abs(check) * 0.53 - grind * 0.47;
     this.torso.rotation.set(
-      0.265 + 0.34 * absorb + 0.45 * grab + 0.41 * wipe + flex,
+      0.265 + 0.34 * absorb + 0.41 * wipe + flex + flip * 0.44 - 0.17 * grind,
       yaw,
-      -0.135 - tuck * 0.21 + grab * 0.33 + check * 0.1 + tail * 0.59,
+      -0.135 - tuck * 0.21 + check * 0.08 + 0.12 * grind,
       'YXZ'
     );
-    // Add bank in world space so both toeside and heelside turns lean correctly.
     this.torso.quaternion.premultiply(
-      this.q.setFromAxisAngle(this.axis.set(0, 0, 1), -0.26 * edge - 0.46 * check)
+      this.q.setFromAxisAngle(this.axis.set(0, 0, 1), -0.26 * edge - 0.56 * check - 0.53 * recoil)
     );
     const chest = this.torso.quaternion;
+    if (grab) chest.slerp(this.q.setFromEuler(this.angle.set(...reach.chest, 'YXZ')), grab);
     this.head.position.set(0, 0.61, 0.025).applyQuaternion(chest).add(hip);
     this.head.rotation.set(
-      0.092 + tuck * 0.21 + grab * 0.51 + wipe * 0.48,
-      2.81 - 0.43 * edge - 0.72 * grab + 0.04 * Math.sin(time * 1.8) - 0.17 * check - 0.68 * tail,
-      edge * 0.18 - 0.09 * check,
+      0.092 + tuck * 0.21 + wipe * 0.48 + flip * 0.72 + 0.14 * preload - 0.08 * impact,
+      2.81 - 0.43 * edge + 0.04 * Math.sin(time * 1.8) - 0.33 * check - 1.18 * grind,
+      edge * 0.18 - 0.17 * check - 0.27 * recoil,
       'YXZ'
     );
+    if (grab) this.head.quaternion.slerp(this.q.setFromEuler(this.angle.set(...reach.gaze, 'YXZ')), grab);
 
     for (const { side, ankle, thigh, shin, sleeve, wrist } of this.limbs) {
       this.a
@@ -780,36 +876,55 @@ export class Boarder {
         .applyQuaternion(this.hips.quaternion)
         .add(hip);
       this.b.copy(ankle);
-      this.bend.set(1, 0.09, -side * (0.37 + 0.28 * absorb) - 0.155);
+      this.bend.set(1, 0.09 + 0.25 * grab, -side * (0.37 + 0.28 * absorb + 0.11 * grab) - 0.155 * (1 - grab));
       this.solve(thigh, shin, 0.422);
 
-      // Hands separate for balance, then sweep back when tucking.
-      const trailing = side < 0;
+      const lead = side > 0;
       this.a
         .set(side * 0.196, 0.39, 0.003)
         .applyQuaternion(chest)
         .add(hip);
-      const spread = Math.abs(edge) * 0.196 + air * 0.135;
+      // The arms trail at speed, flare for take-off and touch-down, then
+      // pull close to the knees to reduce the moment of inertia in a flip.
+      const spread = Math.abs(edge) * 0.196 + air * 0.135 + 0.13 * Math.max(load, brace);
       this.b.set(
         0.13 + edge * 0.14 + Math.sin(time * 3.1 + side) * 0.04,
         -0.466 + spread * 0.91 + flex,
-        -side * (0.293 + spread) + tuck * 0.305
+        -side * (0.293 + spread) + tuck * 0.305 + preload * 0.22
       );
-      if (!trailing) this.b.x -= 0.37;
+      if (lead) this.b.x -= 0.37;
       if (edge < 0) {
-        this.b.x -= edge * (trailing ? 0.43 : -0.32);
-        if (!trailing) this.b.y -= edge * 0.1;
+        this.b.x -= edge * (lead ? -0.32 : 0.43);
+        if (lead) this.b.y -= edge * 0.1;
       }
-      if (edge > 0 && !trailing) this.b.x -= edge * 0.26;
-      if (thrust) this.b.lerp(this.axis.set(sideSign * 0.23, -0.147, -0.183), thrust);
-      this.b.add(this.a);
-      if (trailing && grab > 0) {
-        if (p.tail) this.b.lerp(this.axis.set(0.039, 0.135, 0.688), grab);
-        else this.b.lerp(this.axis.set(0.147, 0.158, 0.043), grab);
-      }
-      if (wipe > 0) this.b.lerp(this.axis.set(-0.42, 0.13, -side * 0.422), wipe);
+      if (edge > 0 && lead) this.b.x -= edge * 0.26;
       this.bend.set(-1, -0.17, -side * 0.62);
-      this.solve(sleeve, wrist, 0.303);
+      if (grind) this.b.lerp(this.axis.set(0.05, -0.075 - edge * side * 0.32, -side * 0.568), grind);
+      if (thrust) {
+        if (side === -sideSign) {
+          this.b.lerp(this.axis.set(0.075 * sideSign, -0.163, side * 0.285), thrust);
+          this.bend.lerp(this.axis.set(sideSign, 0.42, -side * 0.65), thrust);
+        } else this.b.lerp(this.axis.set(-sideSign * 0.395, -0.145, -side * 0.35), thrust);
+      }
+      if (impact) this.b.lerp(this.axis.set(-0.37 * recoil, 0.175 - side * recoil * 0.23, -side * 0.432), impact);
+      if (flip) this.b.lerp(this.axis.set(-0.02, -0.367, -side * 0.14), flip);
+      const holding = lead === reach.lead ? grab : 0;
+      if (grab && !holding) this.b.lerp(this.axis.set(...reach.free), grab * (1 - flip * 0.8));
+      this.b.add(this.a);
+      if (holding) {
+        this.b.lerp(this.axis.set(...reach.hand), holding);
+        this.bend.lerp(this.axis.set(...reach.elbow), holding);
+        // Sweep the elbow around the outside of the knee while crossing
+        // from the heel side to the toe side of the board.
+        if (reach === reaches.indy) {
+          const arc = holding * (1 - holding);
+          this.b.x += 0.99 * arc;
+          this.bend.x += 1.92 * arc;
+          this.bend.z -= 1.6 * arc;
+        }
+      }
+      if (wipe) this.b.lerp(this.axis.set(-0.42, 0.13, -side * 0.422), wipe);
+      this.solve(sleeve, wrist, 0.303, holding * 0.124);
     }
   }
 }

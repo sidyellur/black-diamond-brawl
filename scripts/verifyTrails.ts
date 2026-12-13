@@ -5,7 +5,10 @@ import { fileURLToPath } from 'node:url';
 // Like the browser, each trail gets a fresh module graph. Terrain, rendering,
 // riding physics and replay all read the same selection at import time.
 const id = process.argv[2];
-if (id) Object.defineProperty(globalThis, 'location', { value: new URL('https://example.org/?trail=' + id) });
+if (id)
+  Object.defineProperty(globalThis, 'location', {
+    value: new URL('https://example.org/?distance=sprint&trail=' + id)
+  });
 const {
   activeTrail,
   center,

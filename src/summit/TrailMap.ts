@@ -1,4 +1,4 @@
-import { TRAILS, activeTrail, courseFor, LENGTH, type TrailId } from './course';
+import { TRAILS, activeTrail, courseFor, LENGTH, sprint, type TrailId } from './course';
 import { goals, starCount, type Logbook } from './Progress';
 
 export function stars(mask: number) {
@@ -16,7 +16,7 @@ function map(id: TrailId) {
   const course = courseFor(id);
   const coord = (d: number) => [12 + (d * 316) / LENGTH, 24 + course.center(d) * 1.1 + (d * 34) / LENGTH];
   const point = (d: number) => coord(d).join(' ');
-  const trace = Array.from({ length: 121 }, (_, i) => point(i * 10)).join(' L ');
+  const trace = Array.from({ length: LENGTH / 10 + 1 }, (_, i) => point(i * 10)).join(' L ');
   const contours = Array.from({ length: 13 }, (_, i) => {
     const x = -35 + 34 * i;
     return '<path d="M ' + x + ' 0 q -51 31 9 48 t 0 55" />';
@@ -47,10 +47,16 @@ export function trailLink(id: TrailId, seed: number) {
   return url.href;
 }
 
+export function switchDistance(seed: number) {
+  const url = new URL(trailLink(activeTrail.id, seed));
+  url.searchParams.set('distance', sprint ? 'full' : 'sprint');
+  location.assign(url.href);
+}
+
 export function showTrails(dialog: HTMLDialogElement, book: Logbook, seed: number) {
   const total = starCount(book);
-  dialog.innerHTML = `<header><div><small>Summit 3D &nbsp; / &nbsp; ${total} of 9 stars</small>
- <h2 id="trailheading">Trail map</h2></div><button id="closeTrails">Back</button></header>
+  dialog.innerHTML = `<header><div><small>${sprint ? 'Sprint · 1.2 km' : 'Full run · 3.6 km'} &nbsp; / &nbsp; ${total} of 9 stars</small>
+ <h2 id="trailheading">Trail map</h2></div><div class="actions"><button id="distanceMode">Switch to ${sprint ? '3.6 km' : '1.2 km'}</button><button id="closeTrails">Back</button></div></header>
  <div class="trail-list">${TRAILS.map((t, i) => {
    const record = book[t.id],
      course = courseFor(t.id);
@@ -62,6 +68,60 @@ export function showTrails(dialog: HTMLDialogElement, book: Logbook, seed: numbe
    <span class="choice"><span>${t.id === activeTrail.id ? 'Selected' : 'Choose trail'}</span><span>${record.time ? formatTime(record.time) : '›'}</span></span>
    </button>`;
  }).join('')}</div><footer>Earn stars across runs. White diamonds mark jumps and rails.</footer>`;
+  dialog.querySelector<HTMLButtonElement>('#distanceMode')!.onclick = () => switchDistance(seed);
+  const close = present(dialog, '#map');
+  for (const button of dialog.querySelectorAll<HTMLButtonElement>('[data-trail]')) {
+    const id = button.dataset.trail as TrailId;
+    button.onclick = () => {
+      if (id === activeTrail.id) close();
+      else location.assign(trailLink(id, seed));
+    };
+  }
+  dialog.querySelector<HTMLButtonElement>('[aria-pressed=true]')!.focus();
+}
+
+export function showGuide(dialog: HTMLDialogElement, touch: boolean) {
+  const hit = touch ? 'Grab' : 'F',
+    jump = touch ? 'Jump' : 'Space',
+    flip = touch ? 'Flip' : 'B';
+  const moves = [
+    ['Takeoff', jump, 'Tap as you reach a blue lip. Ride through without tapping for a lower jump.'],
+    ['Indy grab', hit, 'Tap once in the air with no direction held.'],
+    [
+      'Nose or tail',
+      '‹ or › + ' + hit,
+      'Hold left for nose, right for tail. Grab early on a big jump to spin 360°.'
+    ],
+    [
+      '720° and 1080°',
+      'Hold turn + tap ' + hit,
+      'Keep turning the same way and tap again. Each extra turn needs enough air.'
+    ],
+    [
+      'Method or melon',
+      'Switch + ' + hit,
+      'After a spinning grab, release the turn and grab for a method. Switch sides for a melon.'
+    ],
+    [
+      'Backflip or frontflip',
+      flip,
+      'Tap early on a big jump. Hold right for a frontflip. Add a grab or spin during the flip.'
+    ],
+    ['Perfect landing', jump, 'Tap as the marker crosses gold to bend your knees and carry speed out.'],
+    [
+      'Shoulder check',
+      touch ? 'Hit' : 'F',
+      'Carve toward a rider as you make contact. Counter during the red warning or carve away.'
+    ]
+  ];
+  dialog.innerHTML = `<header><div><small>Summit 3D &nbsp; / &nbsp; Rider guide</small><h2 id="trailheading">Tricks &amp; contact</h2></div>
+    <button id="closeTrails">Back</button></header>
+    <div class="moves">${moves.map(([name, key, desc]) => `<div><b>${name}</b><strong>${key}</strong><p>${desc}</p></div>`).join('')}</div>`;
+  present(dialog, '#manual');
+  dialog.querySelector<HTMLButtonElement>('#closeTrails')!.focus();
+}
+
+function present(dialog: HTMLDialogElement, trigger: string) {
   // WebKit on older iPhones has no native modal dialog yet.
   const nativeDialog = typeof dialog.showModal === 'function';
   const menu = dialog.parentElement!.querySelector<HTMLElement>('.pane')!;
@@ -70,22 +130,16 @@ export function showTrails(dialog: HTMLDialogElement, book: Logbook, seed: numbe
     else {
       dialog.removeAttribute('open');
       menu.hidden = false;
-      menu.querySelector<HTMLButtonElement>('#map')!.focus();
+      menu.querySelector<HTMLButtonElement>(trigger)!.focus();
     }
   };
   dialog.querySelector<HTMLButtonElement>('#closeTrails')!.onclick = close;
-  for (const button of dialog.querySelectorAll<HTMLButtonElement>('[data-trail]')) {
-    const id = button.dataset.trail as TrailId;
-    button.onclick = () => {
-      if (id === activeTrail.id) close();
-      else location.assign(trailLink(id, seed));
-    };
-  }
   if (nativeDialog) dialog.showModal();
   else {
     dialog.classList.add('fallback');
     menu.hidden = true;
     dialog.setAttribute('open', '');
   }
-  dialog.querySelector<HTMLButtonElement>('[aria-pressed=true]')!.focus();
+  dialog.scrollTop = 0;
+  return close;
 }

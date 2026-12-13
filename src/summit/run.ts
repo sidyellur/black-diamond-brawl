@@ -1,3 +1,6 @@
+import { Contact, shoulderCheck, brushes } from './Contact';
+import { takeoff, launch, advanceFlight, canBrace, land, type Landing } from './Flight';
+import { Freestyle } from './Freestyle';
 import { Carving } from './Carving';
 import { stepRail, type Grind } from './railsModel';
 import { center, clamp, gates, grade, hazardsFor, height, LENGTH, lips, smooth } from './course';
@@ -10,11 +13,28 @@ export interface Command {
   steer: number;
   jump: boolean;
   hit: boolean;
+  flip?: boolean;
   boost: boolean;
   brake: boolean;
 }
-export const neutral = (): Command => ({ steer: 0, jump: false, hit: false, boost: false, brake: false });
-export type Cue = { sound: SoundKind; text?: string; hint?: string; points?: number; hit?: boolean };
+export const neutral = (): Command => ({
+  steer: 0,
+  jump: false,
+  hit: false,
+  flip: false,
+  boost: false,
+  brake: false
+});
+export type Cue = {
+  sound: SoundKind;
+  text?: string;
+  hint?: string;
+  points?: number;
+  hit?: boolean;
+  impact?: 'check' | 'landing' | 'brush' | 'takeoff';
+  power?: number;
+  pan?: number;
+};
 const damp = (a: number, b: number, rate: number) => a + (b - a) * (1 - Math.exp(-STEP * rate));
 const dec = (t: number) => Math.max(0, t - STEP);
 
@@ -28,7 +48,13 @@ export class Racer {
   edge = 0;
   tuck = 0;
   load = 0;
+  braking = false;
+  readonly contact = new Contact();
+  freestyle = new Freestyle();
   air = 0;
+  braceAt = 0;
+  popAt = 0;
+  popLead = 0;
   flight = 0;
   clearance = 0;
   spin = 0;
@@ -47,15 +73,13 @@ export class Racer {
   spinAt = 0;
   brace = false;
   get canBrace() {
-    // The remaining drop is relative to the slope, not the horizon.
-    const closing = -this.vy - this.speed * grade(this.d);
-    return this.flight > 1 && this.air > 0.62 && closing > 0 && this.clearance < closing * 0.42 + 0.86;
+    return canBrace(this);
   }
   swingSide = 1;
   constructor(readonly id: number) {
     this.reserve = [0, 0.3, 0.7, 0.1, 1][id];
-    this.d = [0, 4, 2, 7, 6][id];
-    this.x = [0, -3.3, 2.5, 6.6, -7][id];
+    this.d = [0, 4, 0.8, 7, 6][id];
+    this.x = [0, -3.3, 1.6, 6.6, -7][id];
     this.y = height(this.x, this.d);
   }
   get name() {
@@ -94,8 +118,13 @@ export class SummitRun {
   carvedGates = 0;
   readonly carving = new Carving();
   private freshOllie = true;
-  private grabBuffer = 0;
-  private grabDirection = 0;
+  readonly grabTypes = new Set<string>();
+  perfects = 0;
+  flips = 0;
+  bestTrick = '';
+  trickPoints = 0;
+  maxAir = 0;
+  readonly splits: number[] = [];
   readonly passed = new Set<number>();
   threat: Racer | null = null;
   warning = 0;
@@ -122,14 +151,16 @@ export class SummitRun {
     const points = Math.round(base * (1 + Math.min(5, this.combo - 1) * 0.2));
     this.score += points;
     this.meter = Math.min(100, this.meter + energy);
-    this.events.push({ text, points, sound });
+    const event: Cue = { text, points, sound };
+    this.events.push(event);
+    return event;
   }
-  private wreck(p: Racer, side: number, solid: boolean) {
+  private wreck(p: Racer, side: number) {
     if (p.immune > 0) return;
-    p.stun = solid ? 0.74 : 0.36;
+    p.stun = 0.74;
     p.immune = 1.5;
-    p.speed *= solid ? 0.43 : 0.76;
-    p.vx = side * (solid ? 3 : 6);
+    p.speed *= 0.43;
+    p.vx = side * 3;
     p.edge = 0;
     p.spinDir = 0;
     p.grab = false;
@@ -139,10 +170,84 @@ export class SummitRun {
       this.safe = 4;
       this.meter = Math.max(0, this.meter - 10);
       this.events.push({
-        text: solid ? 'Wipeout' : 'Body check',
-        sound: solid ? 'rockHit' : 'takeHit',
+        text: 'Wipeout',
+        sound: 'rockHit',
         hit: true
       });
+    }
+  }
+
+  private touchDown(r: Racer, landing: Landing) {
+    const { quality, impact } = landing;
+    const show = r.freestyle;
+    const effect = { impact: 'landing' as const, power: clamp(impact / 10, 0.18, 1), pan: r.edge * 0.4 };
+    this.maxAir = Math.max(this.maxAir, r.air);
+    if (!show.complete) {
+      // An unfinished rotation catches an edge. No trick credit, but keep the race moving.
+      r.load = 1;
+      r.speed *= 0.83;
+      r.stun = 0.28;
+      this.combo = 0;
+      this.events.push({ sound: 'land', ...effect, text: 'Edge catch', hint: 'Start the rotation earlier' });
+      return;
+    }
+    if (r.brace) this.stomps++;
+    if (quality === 'perfect') this.perfects++;
+    if (r.grab) this.grabs++;
+    for (const hold of show.holds) this.grabTypes.add(hold);
+    if (show.turns) this.spins++;
+    if (show.flipped) this.flips++;
+    const trick = show.shortName;
+    if (r.flight < 1 && r.grab && !this.freshOllie) {
+      this.score += 25;
+      this.events.push({
+        sound: 'land',
+        ...effect,
+        text: 'Repeat grab',
+        points: 25,
+        hint: 'Take a gate, rail or ramp'
+      });
+      return;
+    }
+    if (!show.moves && !r.brace) {
+      this.events.push({
+        sound: 'land',
+        ...effect,
+        text: quality === 'rough' ? 'Hard landing' : undefined,
+        hint: 'Bend your knees before contact'
+      });
+      return;
+    }
+    const flat = r.flight < 1;
+    if (flat) this.freshOllie = false;
+    const bonus = (r.extraPop ? 150 : 0) + (quality === 'perfect' ? 350 : r.brace ? 200 : 0);
+    const label =
+      quality === 'perfect'
+        ? 'Perfect landing'
+        : r.brace
+          ? 'Stomped'
+          : quality === 'rough'
+            ? 'Hard landing'
+            : 'Landed';
+    const event = this.reward(
+      trick || label,
+      flat ? 160 : show.points + bonus,
+      flat ? 8 : (show.turns || show.flipped ? 27 : r.grab ? 16 : 0) + (r.brace ? 9 : 0),
+      'trickLand'
+    );
+    Object.assign(event, effect);
+    if (!flat) {
+      event.hint = [
+        trick ? label : '',
+        r.air.toFixed(2) + ' s air',
+        show.holds.length > 1 ? show.holds.length + ' grabs' : ''
+      ]
+        .filter(Boolean)
+        .join('  ·  ');
+    }
+    if (trick && event.points! > this.trickPoints) {
+      this.trickPoints = event.points!;
+      this.bestTrick = trick;
     }
   }
 
@@ -159,6 +264,7 @@ export class SummitRun {
     r.load = damp(r.load, 0, 6);
     const steer = r.stun ? 0 : human ? input.steer : steerRival(this, r);
     const brake = human && input.brake && !r.air && !r.grind;
+    r.braking = brake;
     const tuck =
       !r.stun &&
       !r.air &&
@@ -201,6 +307,10 @@ export class SummitRun {
           this.safe = 1.3;
           this.events.push({ sound: 'railLock' });
         } else if (rail === 'pop' || rail === 'clean') {
+          if (rail === 'pop') {
+            r.freestyle = new Freestyle();
+            r.braceAt = 0;
+          }
           this.grinds++;
           this.freshOllie = true;
           if (rail === 'pop') this.railPops++;
@@ -208,87 +318,50 @@ export class SummitRun {
         } else if (rail === 'slip') {
           this.combo = 0;
           this.events.push({ text: 'Slipped off', hint: 'Tap against the lean', sound: 'railSlip' });
-        } else if (rail === 'early')
-          this.events.push({ sound: 'jump', text: 'Early exit', hint: 'Jump when the end turns gold' });
+        } else if (rail === 'early') {
+          r.freestyle = new Freestyle();
+          r.braceAt = 0;
+          this.events.push({
+            sound: 'jump',
+            impact: 'takeoff',
+            power: 0.42,
+            text: 'Early exit',
+            hint: 'Jump when the end turns gold'
+          });
+        }
         return;
       }
     }
-    const ground = height(r.x, r.d);
     if (!r.air) {
-      const lip = lips.find((l) => l.d >= d0 && l.d < r.d && Math.abs(l.x - r.x) < 3.25);
-      const pop = human && input.jump && !r.stun;
-      const kicker =
-        lip || (pop ? lips.find((l) => l.d > d0 && l.d < d0 + 3.8 && Math.abs(l.x - r.x) < 3.25) : undefined);
-      if ((pop || lip) && !r.stun) {
-        r.extraPop = !!kicker && pop;
-        // Popping off flat snow takes a little forward momentum. A ramp
-        // provides the lift and resets the flat-ground trick bonus.
+      const { kicker, pop } = takeoff(r, d0, human && input.jump);
+      if ((pop || kicker) && !r.stun) {
         if (human && kicker) this.freshOllie = true;
-        if (!kicker) r.speed *= 0.97;
-        const lift = kicker ? clamp(3.55 + v * kicker.height * 0.092 + (pop ? 1.25 : 0), 4, 9.2) : 3.85;
-        r.vy = lift - v * slope;
-        r.air = STEP;
-        r.flight = (lift + Math.sqrt(lift * lift + 19.62 * (kicker?.height ?? 0))) / 9.81;
-        r.grab = false;
-        r.spin = 0;
-        r.spinDir = 0;
-        r.brace = false;
-        if (human) this.events.push({ sound: 'jump', text: r.extraPop ? 'Big air' : undefined });
+        r.freestyle = new Freestyle();
+        launch(r, kicker, pop);
+        if (human)
+          this.events.push({
+            sound: 'jump',
+            text: r.extraPop ? 'Big air' : undefined,
+            impact: 'takeoff',
+            power: r.extraPop ? 1 : r.flight > 1 ? 0.72 : 0.4,
+            pan: r.edge * 0.5
+          });
       } else {
-        r.y = ground;
-        r.vy = (ground - y0) / STEP;
+        r.y = height(r.x, r.d);
+        r.vy = (r.y - y0) / STEP;
       }
     }
     if (r.air) {
-      r.air += STEP;
-      r.vy -= 9.81 * STEP;
-      r.y += r.vy * STEP;
-      r.clearance = Math.max(0, r.y - ground);
-      if (!human && r.id === 4 && r.progress > 0.32) {
+      const landed = advanceFlight(r, STEP);
+      if (human) r.freestyle.pose(r);
+      else if (r.id === 4 && r.progress > 0.32) {
         r.grab = true;
         r.spinDir = 1;
+        r.spin = smooth(0.28, 0.93, r.progress);
       }
-      if (r.spinDir) r.spin = r.spinDir * smooth(r.spinAt, 0.93, r.progress);
-      if ((r.y <= ground && r.air > 0.13) || r.air > 2.8) {
-        r.y = ground;
-        const impact = Math.max(0, -r.vy - r.speed * slope);
-        r.load = clamp(impact / 8, 0.36, 1);
-        // Absorb a hard landing by timing a second jump press over the snow.
-        // Unassisted landings still count and preserve the trick.
-        if (impact > 5 && !r.brace) r.speed *= 0.966;
-        if (human && !r.stun) {
-          if (r.brace) {
-            this.stomps++;
-            r.speed = Math.min(31, r.speed + 1.25);
-          }
-          if (r.grab || r.brace) {
-            const full = Math.abs(r.spin) > 0.88;
-            if (r.grab) this.grabs++;
-            if (full) this.spins++;
-            const trick = full ? '360  /  Tail grab' : r.grab ? 'Indy grab' : '';
-            const bonus = (r.extraPop ? 150 : 0) + (r.brace ? 200 : 0);
-            const label = r.brace ? (trick ? trick + '  ·  Stomped' : 'Stomped') : trick;
-            if (r.flight < 1) {
-              if (this.freshOllie) this.reward(label, 160, 8, 'trickLand');
-              else {
-                this.score += 25;
-                this.events.push({
-                  sound: 'land',
-                  text: 'Repeat grab',
-                  points: 25,
-                  hint: 'Ride a gate or ramp to refresh'
-                });
-              }
-              this.freshOllie = false;
-            } else
-              this.reward(
-                label,
-                (full ? 620 : r.grab ? 320 : 0) + bonus,
-                (full ? 27 : r.grab ? 16 : 0) + (r.brace ? 9 : 0),
-                'trickLand'
-              );
-          } else this.events.push({ sound: 'land' });
-        }
+      if (landed) {
+        const landing = land(r);
+        if (human && !r.stun) this.touchDown(r, landing);
         r.air = r.spin = r.spinDir = r.clearance = 0;
         r.grab = r.brace = false;
       }
@@ -298,7 +371,7 @@ export class SummitRun {
       if (h.d > r.d + 3) break;
       const dx = r.x - h.x;
       if (h.kind === 'rock' && r.clearance > h.r * 1.1) continue;
-      if (!r.immune && Math.hypot(dx, r.d - h.d) < h.r + 0.32) this.wreck(r, dx >= 0 ? 1 : -1, true);
+      if (!r.immune && Math.hypot(dx, r.d - h.d) < h.r + 0.32) this.wreck(r, dx >= 0 ? 1 : -1);
       else if (human && !r.immune && !r.air && h.d >= d0 && h.d < r.d && Math.abs(dx) < h.r + 1.35) {
         this.reward('Close call', 120, 8, 'nearMiss');
       }
@@ -333,42 +406,29 @@ export class SummitRun {
     this.safe = dec(this.safe);
     this.comboTime = dec(this.comboTime);
     if (!this.comboTime) this.combo = 0;
-    if (input.jump && !p.stun && p.canBrace) p.brace = true;
-    // Remember early grabs through the takeoff animation.
-    if (!p.air || p.stun || p.grab) this.grabBuffer = 0;
-    else if (input.hit) {
-      this.grabBuffer = 0.3;
-      this.grabDirection = input.steer;
+    if (input.jump && !p.stun && !p.brace && p.canBrace) {
+      p.brace = true;
+      p.braceAt = p.air;
     }
-    if (this.grabBuffer > 0) {
-      this.grabBuffer = dec(this.grabBuffer);
-      if (p.progress >= 0.13 && p.progress < 0.79) {
-        p.grab = true;
-        const dir = this.grabDirection || input.steer;
-        if (dir && p.flight > 1 && p.progress < 0.53) {
-          p.spinDir = Math.sign(dir);
-          p.spinAt = p.progress;
-        }
-        this.events.push({ sound: 'flowStep' });
-      }
-    }
+    if (p.air && !p.stun && p.freestyle.step(p, input)) this.events.push({ sound: 'flowStep' });
     if (input.hit && !p.air && !p.stun && !p.grind && !p.cooldown) {
       const r = this.target;
       if (r) {
-        const side = r.x > p.x ? 1 : -1;
-        p.swingSide = side;
-        p.swing = 0.34;
         p.cooldown = 1.1;
-        this.wreck(r, side, false);
-        this.checks++;
         const counter = r === this.threat;
+        const impact = shoulderCheck(p, r, counter);
+        this.checks++;
         if (counter) this.counters++;
-        this.reward(
-          counter ? 'Counter' : 'Shoulder check',
-          counter ? 400 : 220,
+        const event = this.reward(
+          impact.label,
+          counter ? 400 : Math.round(140 + impact.power * 150),
           18,
           counter ? 'counter' : 'shove'
         );
+        event.impact = 'check';
+        event.power = impact.power;
+        event.pan = impact.side * 0.7;
+        event.hint = r.name + (counter ? '  ·  Countered' : '');
       } else if (!input.jump) {
         // Missing a check throws the rider off balance briefly. A deliberate
         // counter always has a longer warning than this recovery.
@@ -398,6 +458,9 @@ export class SummitRun {
     this.draft = damp(this.draft, slip ? 1 : 0, 4);
     this.meter = clamp(this.meter + STEP * (this.boosting ? -36 : this.draft * 8), 0, 100);
     for (const r of this.racers) if (!r.finish) this.move(r, input);
+    const brush = brushes(this, STEP);
+    if (brush) this.events.push({ sound: 'land', impact: 'brush', power: brush, pan: -p.contact.kick });
+    if (p.d >= (this.splits.length + 1) * 1200) this.splits.push(this.time);
     this.topSpeed = Math.max(this.topSpeed, p.speed);
     if (!this.safe && !this.threat && p.cooldown < 0.3 && !p.stun && !p.air && !p.immune && this.target) {
       this.threat = this.target;
@@ -411,10 +474,19 @@ export class SummitRun {
         this.threat = null;
         this.safe = 3;
       } else if (!this.warning) {
-        if (!p.air && !p.stun && !r.air && this.target === r) {
-          this.wreck(p, p.x < r.x ? -1 : 1, false);
-          r.swingSide = p.x < r.x ? -1 : 1;
-          r.swing = 0.32;
+        if (!p.air && !p.stun && !r.air && this.target === r && r.contact.inRange >= 0.26) {
+          const impact = shoulderCheck(r, p, false);
+          this.combo = 0;
+          this.meter = Math.max(0, this.meter - 10);
+          this.events.push({
+            sound: 'takeHit',
+            hit: true,
+            text: 'Body check',
+            hint: r.name,
+            impact: 'check',
+            power: impact.power,
+            pan: -impact.side * 0.7
+          });
         } else if (!p.stun) this.reward('Evade', 100, 5, 'evade');
         this.threat = null;
         this.safe = 4;

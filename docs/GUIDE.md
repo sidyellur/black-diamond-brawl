@@ -20,41 +20,63 @@ See [iPhone build and device guide](IPHONE.md). Physical-device signing and inst
 
 ## Summit 3D
 
-Choose **Summit 3D** at Base Camp or press **R**. Open **Trail map** before a race or after the finish. Each trail is 1.2 km long. White diamonds on the map mark a choice between a blue ramp and a cyan rail.
+Choose **Summit 3D** at Base Camp or press **R**. Open **Trail map** before a race or after the finish. White diamonds mark a choice between a blue ramp and a cyan rail. Each full run covers 3.6 km with split times at 1.2 km and 2.4 km. To play a shorter race, choose **Switch to 1.2 km** on the map.
 
-| Trail | Drop | Gates | Jump or rail choices | Goals |
+| Full run | Drop | Gates | Jump or rail choices | Goals |
+| --- | ---: | ---: | ---: | --- |
+| Summit Ridge | 1,220 m | 41 | 21 | Finish in the top three, pass 30 gates, land three different grabs |
+| Timber Run | 1,166 m | 55 | 16 | Link turns 12 times, carve through eight gates, win |
+| Glacier Rush | 1,589 m | 35 | 24 | Land two flips, stick four perfect landings, finish under three minutes |
+
+| Sprint | Drop | Gates | Jump or rail choices | Goals |
 | --- | ---: | ---: | ---: | --- |
 | Summit Ridge | 391 m | 14 | 7 | Finish in the top three, pass 10 gates, complete a rail |
 | Timber Run | 374 m | 18 | 5 | Link turns three times, carve through three gates, win |
 | Glacier Rush | 513 m | 12 | 8 | Land three spins, pop off two rails, finish under a minute |
 
-Finish a race to bank any stars you earn. You can collect them over several runs. Pause to check progress. For a repeatable run, use `?summit=1&trail=timber&seed=202`. Change `timber` to `ridge` or `glacier` to try a different trail. The seed changes the trees and rocks on the course. Summit requires WebGL 2. If initialization fails, the loading screen links back to the classic races.
+Finish a race to bank stars. Earn them across as many runs as you like and pause to check progress. For a repeatable run, use `?summit=1&trail=timber&seed=202`. Change `timber` to `ridge` or `glacier` to try a different trail. Add `&distance=sprint` for a shorter race. The seed changes the trees and rocks on the course. Summit requires WebGL 2. If initialization fails, the loading screen links back to the classic races.
 
 | Action | Keyboard | Touch |
 | --- | --- | --- |
 | Choose a trail | T, then 1, 2 or 3, or arrows and Enter | Tap Trail map and a trail |
+| Open the move list | H before a race, after a finish or while paused | Tap Tricks |
 | Set your edge | Hold A or D, or use the arrow keys | Hold either arrow and slide across to switch edges |
 | Brake | Down arrow | Hold both arrows |
-| Tuck and use available boost | Shift or S | Hold Boost |
+| Tuck and use boost | Shift or S | Hold Boost |
 | Shoulder check or counter | F or K | Tap Hit or Counter when a rival is in reach |
 | Jump | Space, W or Up arrow | Tap Jump |
 | Grab | F or K in the air | Tap Grab |
-| Pause | Esc or P | Tap the pause button |
+| Flip | B or tap Shift in the air | Tap Flip, which replaces Boost on big jumps |
+| Absorb a landing | Space, W or Up arrow in gold | Tap Land in gold |
 | Balance on a rail | Tap left or right against the lean | Tap the opposite arrow |
 | Pop off a rail | Space, W or Up in the gold zone | Tap Jump in the gold zone |
+| Pause | Esc or P | Tap the pause button |
 | Watch the highlight | R on the results screen | Tap Best Moment |
 
-**Carving.** Hold an edge long enough to cross the slope, then switch edges and draw an S. Each linked turn charges boost. Aim through the middle of an orange gate as you come out of the turn for extra points and boost. Release your edge on the straight. Braking, a jump, powder or a collision breaks the link.
+**Carving.** Hold an edge long enough to cross the slope, then switch edges and draw an S. Each linked turn charges boost. Aim through the middle of an orange gate as you come out of a turn for extra points and boost. Release your edge on the straight. Braking, a jump, powder or a collision breaks the link. Listen for the board scraping on the engaged edge and a softer sound in powder.
+
+**Rivals.** Nova drafts and passes, Slate closes in for checks, Frost cuts inside the bends and Ember aims for ramps. Draft to charge boost. A brush can nudge both riders off line. For a stronger check, carve toward the rider as you make contact. Reaching for someone pulling away costs momentum. The warning arrow and stereo cue give away the approaching side. Counter when the rider comes within reach or carve away. Rivals can also check one another.
 
 **Rails.** Steer onto the cyan arrows with your board on the snow. Ease off the turn as you lock on. Keep the marker near the middle with short taps against the lean. Ride off the end for a clean slide or jump from the gold section while balanced. A well-timed pop gives you enough height for a spinning grab. Jumping early lets you leave safely but costs the rail bonus.
 
-**Air.** Ride between the blue lines to launch automatically. Tap Jump at the lip for extra height. For a 360 tail grab, hold a direction and grab early in the flight. Tap Jump again at the landing prompt to absorb the impact and earn an exit boost. You still get credit for the grab if you miss the landing prompt. Your first flat-ground grab earns extra points and boost. Pass a gate, take a ramp or complete a rail to refresh that bonus.
+**Takeoff.** Ride between the blue lines to launch automatically. Tap Jump as you approach the lip to load the board, bend your knees and spring from the crest. The speed, ramp shape and slope below determine your airtime. Flat-ground jumps allow a single grab. Your first flat grab earns a bonus. Pass a gate, take a ramp or complete a rail to refresh it.
 
-**Rivals.** Nova drafts and passes, Slate closes in for checks, Frost cuts inside the bends and Ember aims for ramps. Follow a rider to charge boost. Listen for a warning on the side of an approaching rival, then counter when they come within reach or carve away. Missing a check costs speed. A tree or rock hit breaks your scoring chain. You can jump a low rock.
+**Trick combinations.** Start early on the taller jumps. Each new rotation needs enough time to finish. You can combine a flip with a spinning grab.
 
-**Records and ghosts.** Finish order decides the race. Each trail saves your best time, best score and stars on this device. Your previous Summit score carries over to Summit Ridge. Ride again on the same seed to race the cyan ghost of your fastest run. The gap shows how far ahead or behind you are in metres. The ghost cannot check you or give you a draft. Toggle **Ghost on** or **Ghost off** before a run. On a different seed, **Race best ghost** loads the course from your record.
+| Move | How to do it |
+| --- | --- |
+| Indy | Grab with the arrows released. |
+| Nose or tail | Hold left for nose or right for tail as you grab. Start early on a ramp for a 360°. |
+| 720° or 1080° | Keep turning in the same direction and tap Grab again for each extra rotation. |
+| Method | Release the turn after a spinning grab and tap Grab again. |
+| Melon | Switch to the opposite direction after a spinning grab and tap Grab again. |
+| Backflip or frontflip | Tap Flip early. Hold right for a frontflip. Holding Boost through takeoff leaves the board upright. |
 
-**Best Moment** replays a highlight of your latest run until you start another. Reduced motion keeps the chase view steady and awards spins without rotating the rider. Summit uses your Locker colors and leaves Cup standings, unlocks and Daily records alone.
+**Touchdown.** Tap Land as the white marker crosses gold for a perfect landing. An early brace still helps. A hard impact scrubs speed and an unfinished rotation can catch an edge and break your combo. Tap just once to brace. Impact depends on how fast you meet the slope, so a steep landing can feel surprisingly soft.
+
+**Records and ghosts.** Finish order decides the race. Each trail and distance saves a best time, score and stars on this device. Previous Summit stars and scores carry over to Sprint. The new physics require a fresh time and ghost. Ride again on the same seed to race your fastest ghost. The gap shows how far ahead or behind you are in metres. The ghost cannot check you or give you a draft. Toggle **Ghost on** or **Ghost off** before a run. On a different seed, **Race best ghost** loads the course from your record.
+
+**Best Moment** replays a highlight of your latest run until you start another. Reduced motion keeps the chase view steady and awards rotations without spinning the rider. Summit uses your Locker colors and leaves Cup standings, unlocks and Daily records alone.
 
 ## Reading the classic slope
 

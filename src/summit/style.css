@@ -926,3 +926,151 @@
     bottom: calc(var(--pad) + 15vw + 6px);
   }
 }
+
+#summit #manual,
+#summit #distanceMode {
+  color: var(--blue);
+}
+#summit .moves {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.7em 1em;
+  margin-top: 1em;
+}
+#summit .moves div {
+  padding: 0.85em 1em;
+  background: #071a2b99;
+  border-radius: 5px;
+  box-shadow: inset 2px 0 0 #53768a;
+}
+#summit .moves b {
+  display: inline-block;
+  color: white;
+}
+#summit .moves strong {
+  color: var(--gold);
+  margin-left: 1em;
+  font-size: 0.93em;
+}
+#summit .moves p {
+  text-transform: none;
+  font-weight: 500;
+  line-height: 1.35;
+  margin: 0.3em 0 0;
+  color: #d4e9f7;
+}
+#summit .air-panel,
+#summit #split {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  top: 18%;
+  padding: 0.95em 1.15em;
+  letter-spacing: 0.05em;
+}
+#summit #split {
+  top: 12%;
+  color: var(--blue);
+}
+#summit .air-panel {
+  width: clamp(264px, 32vw, 460px);
+}
+#summit .air-panel .trackrow {
+  gap: 0.5em;
+}
+#summit .air-panel #comboName {
+  color: var(--blue);
+}
+#summit .air-panel.gold #comboName,
+#summit .air-panel.gold {
+  color: var(--gold);
+}
+#summit .touchdown {
+  position: relative;
+  height: 0.56em;
+  background: linear-gradient(90deg, #467188 75%, var(--gold) 75% 94%, #a84b31 94%);
+  margin-top: 0.65em;
+  border-radius: 2px;
+}
+#summit .touchdown i {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  background: white;
+  box-shadow: 0 0 0 2px #102232;
+  height: 1.12em;
+  width: 4px;
+  border-radius: 1px;
+  transform: translate(-50%, -50%);
+}
+#summit .touch button.available {
+  border: 2px solid var(--blue);
+  background: #084562ed;
+  color: var(--blue);
+}
+@media (max-height: 500px) {
+  #summit .air-panel {
+    top: 19%;
+    padding: 0.65em 0.82em;
+  }
+  #summit #split {
+    top: 18%;
+  }
+  #summit .moves {
+    gap: 0.6em;
+    margin-top: 0.6em;
+  }
+  #summit .moves div {
+    padding: 0.55em 0.7em;
+  }
+}
+@media (max-width: 680px) {
+  #summit .top .mark {
+    font-size: 0;
+  }
+  #summit .top .mark i {
+    font-size: 18px;
+    margin-left: 4px;
+  }
+  #summit .top button {
+    padding: 0.75em;
+  }
+  #summit .tip {
+    max-width: 58vw;
+    white-space: normal;
+    width: max-content;
+  }
+  #summit .callout {
+    white-space: normal;
+    width: 90%;
+  }
+}
+@media (max-aspect-ratio: 1/1) {
+  #summit .moves {
+    grid-template-columns: 1fr;
+  }
+  #summit .air-panel,
+  #summit #split {
+    top: 19%;
+  }
+  #summit #trailMap header {
+    flex-wrap: wrap;
+    gap: 0.65em;
+  }
+  #summit #trailMap header .actions {
+    justify-content: space-between;
+    width: 100%;
+  }
+  #summit #trailMap header button {
+    min-height: 38px;
+  }
+}
+
+#summit .tip.alert.left::before {
+  content: '◀';
+  margin-right: 0.7em;
+}
+#summit .tip.alert:not(.left)::after {
+  content: '▶';
+  margin-left: 0.7em;
+}

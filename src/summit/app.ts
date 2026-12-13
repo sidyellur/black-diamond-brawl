@@ -3,13 +3,13 @@ import { Capacitor } from '@capacitor/core';
 import { getRaceAudio } from '../audio/RaceAudio';
 import { flushStorage, getStoredValue, setStoredValue, STORAGE_KEYS } from '../platform/storage';
 import { resolveSeed } from '../track/seed';
-import { Interface, type Screen } from './interface';
+import { Interface, touch, type Screen } from './interface';
 import { STEP, SummitRun, neutral } from './run';
 import { Highlights, type Replay } from './Replay';
 import { View } from './View';
-import { activeTrail, smooth } from './course';
-import { PaceGhost, readBook, recordFinish } from './Progress';
-import { showTrails, trailLink } from './TrailMap';
+import { activeTrail, smooth, sprint } from './course';
+import { PaceGhost, readBook, sprintBook, recordFinish } from './Progress';
+import { showGuide, showTrails, trailLink } from './TrailMap';
 
 export function start() {
   const seed = resolveSeed();
@@ -20,8 +20,15 @@ export function start() {
   const view = new View(ui.canvas, run);
   const audio = getRaceAudio();
   const reduced = matchMedia('(prefers-reduced-motion:reduce)').matches;
+  const progressKey = sprint ? STORAGE_KEYS.summitSprint : STORAGE_KEYS.summitDescent;
   const readProgress = () =>
-    readBook(getStoredValue(STORAGE_KEYS.summitTrails), getStoredValue(STORAGE_KEYS.summit));
+    sprint
+      ? sprintBook(
+          getStoredValue(progressKey),
+          getStoredValue(STORAGE_KEYS.summitTrails),
+          getStoredValue(STORAGE_KEYS.summit)
+        )
+      : readBook(getStoredValue(progressKey), null);
   ui.book = readProgress();
   const trail = activeTrail.id;
   const dialog = ui.get('#trailMap') as HTMLDialogElement;
@@ -141,6 +148,7 @@ export function start() {
     link.searchParams.delete('summit');
     location.assign(link.href);
   };
+  ui.get('#manual').onclick = () => showGuide(dialog, touch);
   ui.get('#map').onclick = () => showTrails(dialog, ui.book, seed);
   ui.get('#ghostMode').onclick = () => {
     const previous = ui.book[trail];
@@ -175,6 +183,9 @@ export function start() {
       tapRight = 0.1;
       tapLeft = 0;
     }
+    // A fresh boost tap aloft flips the board. Holding a tuck through
+    // takeoff never triggers a trick automatically.
+    if ((key === 'boost' || key === 'flip') && run.player.air) input.flip = true;
     if (key === 'hit') input.hit = true;
     if (key === 'jump') input.jump = true;
   }
@@ -192,7 +203,8 @@ export function start() {
     ArrowDown: 'brake',
     KeyF: 'hit',
     KeyK: 'hit',
-    KeyG: 'hit'
+    KeyG: 'hit',
+    KeyB: 'flip'
   };
   window.addEventListener('keydown', (e) => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
@@ -203,12 +215,17 @@ export function start() {
         return;
       }
       const options = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[data-trail]'));
+      if (!options.length) return;
       const index = options.findIndex((btn) => btn === document.activeElement);
       if (e.code === 'ArrowRight' || e.code === 'ArrowLeft') {
         e.preventDefault();
         options[(index + (e.code === 'ArrowRight' ? 1 : options.length - 1)) % options.length].focus();
       }
       if (['Digit1', 'Digit2', 'Digit3'].includes(e.code)) options[Number(e.code.slice(-1)) - 1].click();
+      return;
+    }
+    if (screen !== 'race' && screen !== 'replay' && e.code === 'KeyH') {
+      ui.get('#manual').click();
       return;
     }
     if ((screen === 'ready' || screen === 'result') && e.code === 'KeyT') {
@@ -294,6 +311,23 @@ export function start() {
   });
   ui.canvas.addEventListener('webglcontextrestored', resize);
 
+  function playEvents(r: SummitRun) {
+    for (const e of r.events) {
+      const pan =
+        e.pan ?? (e.sound === 'rivalWarning' && r.threat ? Math.sign(r.threat.x - r.player.x) * 0.75 : 0);
+      if (e.impact) audio.impact(e.impact, e.power ?? 0.5, pan);
+      if (!e.impact || e.sound === 'trickLand' || e.sound === 'counter') {
+        audio.play(e.sound, { step: r.combo, pan, intensity: e.impact ? 0.45 : 1 });
+      }
+    }
+  }
+
+  function surfaceSound(r: SummitRun) {
+    const p = r.player;
+    audio.snow(p.speed / 23, p.edge, p.braking, p.powder, !!p.air, !!p.grind, r.boosting);
+    audio.grind(p.grind ? p.speed / 23 : 0, p.grind?.balance ?? 0);
+  }
+
   function frame(now: number) {
     requestAnimationFrame(frame);
     if (!active()) return;
@@ -302,18 +336,10 @@ export function start() {
     if (screen === 'paused' || dialog.hasAttribute('open')) return;
     wall += dt;
     if (replay) {
-      const delta = replay.advance(dt),
-        r = replay.run,
-        p = r.player;
+      const delta = replay.advance(dt, playEvents),
+        r = replay.run;
       view.draw(r, delta, r.time, 0, 0, replay.progress);
-      audio.ride(
-        p.speed / 27,
-        !!p.air || !!p.grind,
-        Math.abs(p.edge) > 0.25,
-        r.boosting,
-        p.powder ? 'powder' : undefined
-      );
-      audio.grind(p.grind ? p.speed / 23 : 0, p.grind?.balance ?? 0);
+      surfaceSound(r);
       if (replay.progress >= 1) stopReplay();
       return;
     }
@@ -339,32 +365,21 @@ export function start() {
           run.step(input);
           ghost?.step();
           reel.record(input, run);
-          input.hit = input.jump = false;
+          input.hit = input.jump = input.flip = false;
           ui.cue(run);
-          for (const e of run.events)
-            audio.play(e.sound, {
-              step: run.combo,
-              pan: e.sound === 'rivalWarning' && run.threat ? Math.sign(run.threat.x - run.player.x) * 0.7 : 0
-            });
+          playEvents(run);
         }
         const p = run.player;
         audio.setFlow(run.combo);
-        audio.ride(
-          p.speed / 23,
-          !!p.air || !!p.grind,
-          Math.abs(p.edge) > 0.25,
-          run.boosting,
-          p.powder ? 'powder' : undefined
-        );
-        audio.grind(p.grind ? p.speed / 23 : 0, p.grind?.balance ?? 0);
+        surfaceSound(run);
         if (p.finish) {
           const current = readProgress();
           const saved = recordFinish(current, run, reel);
           ui.book = current;
           ui.earned = saved.earned;
           ui.faster = saved.faster;
-          setStoredValue(STORAGE_KEYS.summitTrails, JSON.stringify(current));
-          if (trail === 'ridge') setStoredValue(STORAGE_KEYS.summit, String(current.ridge.score));
+          setStoredValue(progressKey, JSON.stringify(current));
+          if (sprint && trail === 'ridge') setStoredValue(STORAGE_KEYS.summit, String(current.ridge.score));
           menu('result');
           audio.play(run.rank === 1 ? 'trickLand' : 'flowStep');
         }

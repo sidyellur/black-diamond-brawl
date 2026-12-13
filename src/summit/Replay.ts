@@ -19,6 +19,7 @@ export class Highlights {
       !prev ||
       input.steer !== prev.steer ||
       input.hit !== prev.hit ||
+      !!input.flip !== !!prev.flip ||
       input.boost !== prev.boost ||
       input.jump !== prev.jump ||
       input.brake !== prev.brake
@@ -48,12 +49,13 @@ export class Highlights {
       this.peak = this.tick - Math.round((event.sound === 'trickLand' ? 0.76 : 0) / STEP);
     }
   }
-  // Digital controls need six bits. Packing just changes keeps even a long
+  // Digital controls need seven bits. Packing just changes keeps even a long
   // run small enough for Preferences on iOS and browser storage.
   tape(): number[] {
     return this.changes.map(
       ({ tick, command: c }) =>
-        tick * 64 +
+        tick * 128 +
+        64 * Number(!!c.flip) +
         (c.steer + 1) +
         4 * Number(c.jump) +
         8 * Number(c.hit) +
@@ -91,12 +93,13 @@ export class Replay {
   get progress() {
     return (this.tick - this.start) / Math.max(1, this.end - this.start);
   }
-  advance(dt: number) {
+  advance(dt: number, sound?: (run: SummitRun) => void) {
     const rate = 0.38 + 0.62 * smooth(0.46, 1.46, Math.abs(this.tick - this.moment) * STEP);
     this.clock += dt * rate;
     const before = this.tick;
     while (this.clock >= STEP && this.tick < this.end) {
       this.step();
+      sound?.(this.run);
       this.clock -= STEP;
     }
     return (this.tick - before) * STEP;
