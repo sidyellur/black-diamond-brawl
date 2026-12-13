@@ -49,7 +49,11 @@ export function start() {
   let tapLeft = 0,
     tapRight = 0,
     tapBrake = false;
-  const held = (name: string) => keys.has(name) || Array.from(pointers.values()).includes(name);
+  function held(name: string) {
+    if (keys.has(name)) return true;
+    if (pointers.size) for (const key of pointers.values()) if (key === name) return true;
+    return false;
+  }
   function clear() {
     tapLeft = tapRight = 0;
     tapBrake = false;
@@ -331,6 +335,7 @@ export function start() {
     audio.grind(p.grind ? p.speed / 23 : 0, p.grind?.balance ?? 0);
   }
 
+  let nextMenuFrame = 0;
   function frame(now: number) {
     requestAnimationFrame(frame);
     if (!active()) return;
@@ -338,6 +343,12 @@ export function start() {
     last = now;
     if (screen === 'paused' || dialog.hasAttribute('open')) return;
     wall += dt;
+    // The slow orbit behind the menu doesn't need to run at 120 Hz.
+    // Drop in and resume always render on the next available frame.
+    if (screen === 'ready') {
+      if (now < nextMenuFrame - 0.5) return;
+      nextMenuFrame = now + 1000 / 30;
+    }
     if (replay) {
       const delta = replay.advance(dt, playEvents),
         r = replay.run;
@@ -378,6 +389,7 @@ export function start() {
         const p = run.player;
         // Particles and camera springs follow the same time base as riders.
         rideTime = run.time - before;
+        if (!p.finish) view.pace(dt);
         surfaceSound(run);
         if (p.finish) {
           const current = readProgress();

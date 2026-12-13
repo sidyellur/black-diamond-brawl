@@ -9,6 +9,7 @@ import { Landmarks } from './Landmarks';
 import { flightPitch } from './Flight';
 import { windup } from './Rivals';
 import { Tracks } from './Tracks';
+import { RenderScale } from './RenderScale';
 import { center, clamp, elevation, height, LENGTH, lips, smooth } from './course';
 import type { SummitRun, Racer } from './run';
 import { getCareer } from '../progression/career';
@@ -41,9 +42,7 @@ export class View {
   private pitch = -0.29;
   private zoom = 0;
   private roll = 0;
-  private scale = 1;
-  private perf = 0;
-  private slowed = 0;
+  private readonly scale = new RenderScale();
   private readonly lightOffset = new T.Vector3(-28, 34, -25);
   private readonly targetPose = new T.Quaternion();
   private readonly forward = new T.Quaternion();
@@ -90,19 +89,24 @@ export class View {
 
   resize() {
     const { clientWidth: w, clientHeight: h } = this.renderer.domElement;
+    if (!w || !h) return;
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
     const ratio = Math.min(
       window.devicePixelRatio || 1,
       Math.sqrt((this.soft ? 680000 : 2180000) / Math.max(1, w * h))
     );
-    this.renderer.setPixelRatio(ratio * this.scale);
-    this.renderer.setSize(w, h, false);
+    // setPixelRatio followed by setSize allocates the drawing buffer twice.
+    this.renderer.setDrawingBufferSize(w, h, ratio * this.scale.value);
+  }
+  pace(frameTime: number) {
+    if (this.scale.sample(frameTime)) this.resize();
   }
   reset() {
     this.followX = 0;
     this.pitch = -0.29;
-    this.perf = this.compression = this.zoom = this.roll = this.slowed = 0;
+    this.compression = this.zoom = this.roll = 0;
+    this.scale.reset();
     this.tracks.reset();
   }
 
@@ -124,7 +128,6 @@ export class View {
     const lerp = (a: number, b: number, rate: number) => a + (b - a) * (1 - Math.exp(-dt * rate));
     const soil = height(p.x, d);
     const orbiting = replay !== undefined;
-    this.forest.update(d, p.x, orbiting);
     this.snow.update(d, run.passed, orbiting || d >= LENGTH);
     this.rails.update(p, dt, this.reduced);
     this.landmarks.update(d, wind, this.reduced);
@@ -292,17 +295,9 @@ export class View {
       cam.fov = portrait ? 65 : 48;
     }
     cam.updateProjectionMatrix();
+    this.forest.update(d, p.x, orbiting, cam, this.light);
     this.horizon.update(cam);
     this.tracks.tick(run.racers, dt, this.renderer.domElement.height, this.reduced, visibleMask);
     this.renderer.render(this.scene, cam);
-    this.perf = lerp(this.perf, dt, 1.7);
-    if (this.perf > 0.034 && run.time > 1 && !p.finish && !orbiting) {
-      this.slowed += dt;
-      if (this.slowed > 1.4 && this.scale > 0.64) {
-        this.scale *= 0.84;
-        this.resize();
-        this.slowed = 0;
-      }
-    }
   }
 }

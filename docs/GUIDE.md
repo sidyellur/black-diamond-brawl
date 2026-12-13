@@ -289,10 +289,16 @@ are reconciled where possible, but localStorage is not a cross-process transacti
 ```bash
 npm run verify:models  # build + all deterministic model/storage/art checks; no browser
 npx playwright install chromium webkit
+npm run measure:summit # compare 3D graphics and HUD work per frame after a build
 npm run verify         # full production build + model + Chromium/WebKit acceptance
 npm run verify:ios     # macOS/Xcode: unsigned Release launch + real WKWebView XCTest
 npm run lab            # illustrated sprite contact sheet
 ```
+
+The Summit benchmark runs the same seeded start, turn and jump on all three trails.
+It reports WebGL submissions, triangles, dynamic buffer uploads and HUD visibility
+writes per frame. Use `npm run measure:summit -- <build-directory>` to compare
+another build. These counts measure rendering work. Frame rate depends on the device.
 
 GitHub Actions runs the full browser and iPhone simulator gates on pull requests and main.
 Workflow artifacts contain screenshots, reports and the production build. Browser tests distinguish
