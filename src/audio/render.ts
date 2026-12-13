@@ -1,6 +1,5 @@
 import { SOUNDS, type PlayOptions, type SoundKind } from './effects';
 import { buildMasterChain } from './graph';
-import { scheduleMusic } from './music';
 import { RideLayers, type RideState } from './ride';
 import { RailGrind } from './RailGrind';
 import { createNoiseBuffer, Voice } from './voice';
@@ -24,13 +23,6 @@ export async function renderSound(kind: SoundKind, options: PlayOptions = {}, ta
   voice.level = options.intensity ?? 1;
   def.build(voice, options);
   voice.seal();
-  return (await ctx.startRendering()).getChannelData(0).slice();
-}
-
-export async function renderMusic(level: number, seconds = 30): Promise<Float32Array> {
-  const ctx = offline(seconds);
-  const chain = buildMasterChain(ctx);
-  scheduleMusic(ctx, chain.music, createNoiseBuffer(ctx, 1.5, 11), level, seconds);
   return (await ctx.startRendering()).getChannelData(0).slice();
 }
 

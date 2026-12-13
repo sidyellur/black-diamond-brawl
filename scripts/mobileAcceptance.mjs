@@ -40,7 +40,7 @@ const insets = async (left, right, bottom) => {
 try {
   const requests = [];
   page.on('request', r => { if (/^https?:/.test(r.url())) requests.push(r.url()); });
-  await page.goto(`${base}/?seed=4242&touch=1`, { waitUntil: 'networkidle' });
+  await page.goto(`${base}/?classic=1&seed=4242&touch=1`, { waitUntil: 'networkidle' });
   await page.waitForFunction(() => window.__game?.scene.isActive('TitleScene'));
   check('WebKit boots the bundled game with no external asset requests', requests.every(url => new URL(url).origin === new URL(base).origin));
   await insets(47, 47, 21);

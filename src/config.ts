@@ -492,13 +492,7 @@ export const FEEL = {
   /** Trick landing: upward camera settle (px) and its length. */
   SETTLE_PX: 9,
   SETTLE_MS: 260,
-  /** Music tempo, the Flow chain length at which each layer comes in, and scheduling. */
-  MUSIC_BPM: 138,
-  MUSIC_FLOW_LEVELS: [0, 3, 6, 10] as readonly number[],
-  MUSIC_LOOKAHEAD_S: 0.45,
-  MUSIC_DUCK_GAIN: 0.3,
   /** Mix levels ahead of the limiter. */
   MASTER_GAIN: 0.9,
-  MUSIC_GAIN: 0.34,
   WIND_GAIN: 0.15
 } as const;

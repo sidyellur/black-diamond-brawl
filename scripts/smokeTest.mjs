@@ -109,6 +109,7 @@ async function run() {
   const smokeUrl = new globalThis.URL(URL);
   // This seed contains both a substantial mid-course curve and jumpable crests
   // for the explicitly labeled position-fixture screenshots below.
+  smokeUrl.searchParams.set('classic', '1');
   if (!smokeUrl.searchParams.has('seed')) smokeUrl.searchParams.set('seed', '202');
   await page.goto(smokeUrl.href, { waitUntil: 'networkidle' });
   await page.waitForFunction(() => window.__game?.scene.isActive('TitleScene'));

@@ -1,4 +1,4 @@
-/** Production controls, mode switching and fallback with the real browser renderer. */
+/** Production 3D launch, controls and compatibility fallback with the real browser renderer. */
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
 import assert from 'node:assert/strict';
@@ -25,22 +25,29 @@ try {
         quality: 94
       });
     page.on('pageerror', (e) => errors.push(e.message));
-    const title = () => page.waitForFunction(() => window.__game?.scene.isActive('TitleScene'));
     // Exercise older WebKit's dialog fallback as well as the native modal.
     if (touch)
       await page.addInitScript(() => {
         if (window.HTMLDialogElement) HTMLDialogElement.prototype.showModal = undefined;
       });
-    await page.goto(base.href);
-    await title();
-    if (touch) {
-      const rect = await page.locator('canvas').boundingBox();
-      await page.touchscreen.tap(rect.x + (rect.width * 420) / 960, rect.y + (rect.height * 270) / 540);
-    } else await page.keyboard.press('r');
+    // A saved music preference from an earlier build must never restore
+    // a soundtrack. Exercise the public root as well as a seeded link.
+    await page.addInitScript(() => localStorage.setItem('bdb-music', '1'));
+    const requested = touch ? new URL(url) : base;
+    await page.goto(requested.href);
     await page.locator('#summit .primary').waitFor();
     await page.locator('#loading').waitFor({ state: 'detached' });
-    assert.equal(new URL(page.url()).searchParams.get('seed'), '202');
+    assert.equal(page.url(), requested.href);
     assert.equal(await page.locator('canvas').count(), 1);
+    assert.equal(await page.locator('#music, #back').count(), 0);
+    assert.equal(await page.evaluate(() => !!window.__game), false);
+    assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').some(r => /\/classic-/.test(r.name))), false);
+    await page.keyboard.press('Escape');
+    await page.locator('#map').waitFor();
+    await page.locator('#sound').click();
+    assert.equal(await page.locator('#sound').textContent(), 'Sound off');
+    await page.locator('#sound').click();
+    assert.equal(await page.locator('#sound').textContent(), 'Sound on');
     await page.waitForLoadState('networkidle');
     assert.match(await page.locator('#eyebrow').textContent(), /3.6 km/);
     await shot('ready');
@@ -48,6 +55,8 @@ try {
     else await page.keyboard.press('h');
     await page.locator('.moves').waitFor();
     assert.match(await page.locator('.moves').textContent(), /1080/);
+    assert.match(await page.locator('.moves').textContent(), /Brace/);
+    assert.equal(await page.locator('.chain').count(), 0);
     await shot('guide');
     if (touch) await page.locator('#closeTrails').tap();
     else await page.keyboard.press('Escape');
@@ -68,7 +77,10 @@ try {
     await page.waitForURL((u) => u.searchParams.get('trail') === trail);
     await page.locator('#summit .primary').waitFor();
     await page.locator('#loading').waitFor({ state: 'detached' });
-    assert.equal(new URL(page.url()).searchParams.get('seed'), '202');
+    const selected = new URL(page.url());
+    assert.ok(!selected.searchParams.has('classic') && !selected.searchParams.has('summit'));
+    assert.match(selected.searchParams.get('seed'), /^\d+$/);
+    if (!touch) assert.equal(selected.searchParams.get('seed'), '202');
     assert.ok((await page.locator('#map').textContent()).includes(touch ? 'Timber Run' : 'Glacier Rush'));
     if (touch) {
       await page.setViewportSize({ width: 390, height: 844 });
@@ -93,6 +105,7 @@ try {
             });
           })
       );
+    let grabPoint;
     if (touch) {
       const left = await page.locator('[data-key=left]').boundingBox();
       const right = await page.locator('[data-key=right]').boundingBox();
@@ -108,6 +121,10 @@ try {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       await page.locator('.held').waitFor({ state: 'detached' });
       await releaseEdge();
+      // The button keeps its position throughout a short ollie. Locate it
+      // before takeoff so actionability waits don't consume the grab window
+      // on software-rendered devices.
+      grabPoint = finger(await page.locator('[data-key=hit]').boundingBox());
       await page.locator('[data-key=jump]').tap();
     } else {
       await page.keyboard.press('ArrowRight');
@@ -115,7 +132,7 @@ try {
       await page.keyboard.press('Space');
     }
     await page.waitForFunction(() => document.querySelector('[data-key=hit]').textContent === 'Grab');
-    if (touch) await page.locator('[data-key=hit]').tap();
+    if (touch) await page.touchscreen.tap(grabPoint.x, grabPoint.y);
     else await page.keyboard.press('f');
     await page.waitForFunction(() => /grab$/i.test(document.querySelector('.callout span').textContent));
     assert.equal(await page.locator('.callout span').textContent(), 'Indy grab');
@@ -138,20 +155,83 @@ try {
       await page.keyboard.up('ArrowLeft');
       await page.waitForFunction(() => document.querySelector('#comboName')?.textContent.includes('360'));
       await shot('air');
-      await page.locator('.air-panel.gold').waitFor();
+      // The gold window lasts only 190 ms. Poll each animation frame so a
+      // locator retry cannot skip it and end up bracing on the next jump.
+      const gold = await page.waitForFunction(() => {
+        const panel = document.querySelector('.air-panel');
+        return panel.hidden ? 'landed' : panel.classList.contains('gold') && 'gold';
+      });
+      assert.equal(await gold.jsonValue(), 'gold');
       await page.keyboard.press('Space');
       await page.waitForFunction(() => document.querySelector('.air-panel').hidden);
       assert.match(await page.locator('.callout span').textContent(), /Backflip.*360/);
       console.log('PASS Glacier jump, backflip, spin and grab in the real renderer.');
     }
     await page.keyboard.press('Escape');
-    await page.locator('#back').click();
-    await title();
+    await page.locator('#quit').click();
+    await page.locator('#map').waitFor();
+    assert.match(await page.locator('.primary').textContent(), /Drop in/);
+    assert.equal(new URL(page.url()).searchParams.get('trail'), trail);
+    assert.ok(await page.locator('#quit').isHidden());
     await page.close();
     console.log(
-      'PASS Summit 3D ' + (touch ? 'touch' : 'keyboard') + ' controls, grab, pause, restart and Base Camp.'
+      'PASS Summit 3D ' + (touch ? 'touch' : 'keyboard') + ' controls, grab, pause, restart and return to trail selection.'
     );
   }
+  // Use the public controls and a stepped browser clock to land a switch
+  // ollie just before the first gate. The score must count both rewards,
+  // and the gate must not immediately overwrite the trick callout.
+  const sequence = await browser.newPage({ viewport: { width: 900, height: 508 } });
+  sequence.on('pageerror', (e) => errors.push(e.message));
+  const opening = new URL(base);
+  opening.searchParams.set('summit', '1');
+  opening.searchParams.set('trail', 'ridge');
+  const advance = async (frames) => {
+    for (let i = 0; i < frames; i++) await sequence.clock.fastForward(100);
+  };
+  const start = Date.now();
+  await sequence.clock.install({ time: new Date(start) });
+  await sequence.clock.pauseAt(new Date(start + 1000));
+  await sequence.goto(opening.href, { waitUntil: 'networkidle' });
+  await sequence.keyboard.press('Enter');
+  await advance(25);
+  await sequence.keyboard.press('f');
+  await advance(2);
+  assert.equal(await sequence.locator('.callout span').textContent(), 'Shoulder check');
+  await advance(9);
+  await sequence.keyboard.down('ArrowLeft');
+  await sequence.keyboard.press('b');
+  await advance(1);
+  await sequence.keyboard.up('ArrowLeft');
+  await advance(8);
+  assert.equal(await sequence.locator('.callout span').textContent(), 'Butter 180°');
+  assert.ok(await sequence.locator('#stance').isVisible());
+  await sequence.keyboard.press('Space');
+  await advance(2);
+  assert.equal(await sequence.locator('[data-key=jump]').textContent(), '180°');
+  await sequence.keyboard.press('Space');
+  await advance(10);
+  assert.ok(await sequence.locator('#stance').isHidden());
+  assert.equal(await sequence.locator('.callout span').textContent(), 'Switch 180°');
+  assert.match(await sequence.locator('#gates').textContent(), /^1 /);
+  // Restart without steering. A tap between two render frames must reach
+  // the model in time to absorb Slate's check after the first gate.
+  await sequence.keyboard.press('Escape');
+  await sequence.locator('#retry').evaluate(button => button.click());
+  await advance(51);
+  assert.ok(await sequence.locator('.callout').isHidden(), 'restart clears the previous run’s trick');
+  await advance(2);
+  assert.match(await sequence.locator('.tip.alert').textContent(), /brace on gold/i);
+  await advance(4);
+  assert.match(await sequence.locator('.tip.alert.gold').textContent(), /brace now/i);
+  await sequence.keyboard.press('ArrowDown');
+  await advance(1);
+  assert.equal(await sequence.locator('.tip span').textContent(), 'Braced');
+  await advance(4);
+  assert.equal(await sequence.locator('.callout span').textContent(), 'Held line');
+  assert.match(await sequence.locator('.callout small').textContent(), /Slate/i);
+  await sequence.close();
+  console.log('PASS opening check, butter, switch 180 through the first gate and a timed brace.');
   assert.deepEqual(errors, []);
   const fallback = await browser.newPage();
   await fallback.addInitScript(() => {
@@ -161,10 +241,10 @@ try {
     };
   });
   const unsupported = new URL(base);
-  unsupported.searchParams.set('summit', '1');
   await fallback.goto(unsupported.href);
   await fallback.locator('#loading a').click();
   await fallback.waitForFunction(() => window.__game?.scene.isActive('TitleScene'));
+  assert.equal(new URL(fallback.url()).searchParams.get('classic'), '1');
   console.log('PASS playable classic fallback without WebGL 2.');
 } finally {
   await browser.close();

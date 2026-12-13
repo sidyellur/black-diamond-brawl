@@ -30,7 +30,6 @@ import { surfaceAtZ } from '../src/track/surface';
 import { chuteAhead } from '../src/track/chute';
 import { classifyCombat, CUE_LEVEL, CUE_SOUND, CUE_WEIGHT } from '../src/render/feelCues';
 import { SlowMotion } from '../src/render/slowMotion';
-import { flowLevelFor } from '../src/audio/music';
 import { SOUNDS } from '../src/audio/effects';
 import { seededRandom } from '../src/audio/voice';
 // @ts-expect-error JavaScript acceptance helper is outside production tsconfig.
@@ -131,7 +130,6 @@ import { naturalRaceDriver } from './naturalRaceDriver.mjs';
   assert.equal(new Set(sounds).size, sounds.length, 'every cue kind has its own sound');
   assert.ok(kinds.every(k => SOUNDS[CUE_SOUND[k]] && CUE_WEIGHT[k] > 0 && CUE_LEVEL[k] > 0));
   assert.ok(CUE_WEIGHT.hit < CUE_WEIGHT.pole && CUE_WEIGHT.pole < CUE_WEIGHT.counter && CUE_WEIGHT.counter <= CUE_WEIGHT.knockdown, 'camera response scales with weight');
-  assert.deepEqual([0, 2, 3, 5, 6, 9, 10, 40].map(flowLevelFor), [0, 0, 1, 1, 2, 2, 3, 3], 'flow chain -> music layer');
 }
 
 // ---- 4. Determinism: effects change nothing ---------------------------------

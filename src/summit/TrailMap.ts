@@ -41,7 +41,8 @@ function map(id: TrailId) {
 
 export function trailLink(id: TrailId, seed: number) {
   const url = new URL(location.href);
-  url.searchParams.set('summit', '1');
+  url.searchParams.delete('summit');
+  url.searchParams.delete('classic');
   url.searchParams.set('trail', id);
   url.searchParams.set('seed', String(seed));
   return url.href;
@@ -65,7 +66,7 @@ export function showTrails(dialog: HTMLDialogElement, book: Logbook, seed: numbe
    <strong>${t.name}</strong>${map(t.id)}
    <span class="facts">${Math.round(-course.elevation(LENGTH))} m drop &nbsp; · &nbsp; ${course.gates.length} gates &nbsp; · &nbsp; ${course.lips.length} jumps</span>
    <span class="goals">${goals[t.id].map((goal, n) => `<span class="${record.stars & (1 << n) ? 'done' : ''}"><i class="star"></i>${goal.label}</span>`).join('')}</span>
-   <span class="choice"><span>${t.id === activeTrail.id ? 'Selected' : 'Choose trail'}</span><span>${record.time ? formatTime(record.time) : '›'}</span></span>
+   <span class="choice"><span>${t.id === activeTrail.id ? 'Selected' : 'Choose trail'}</span><span>${record.time ? formatTime(record.time) : record.priorTime ? 'Prior ' + formatTime(record.priorTime) : '›'}</span></span>
    </button>`;
  }).join('')}</div><footer>Earn stars across runs. White diamonds mark jumps and rails.</footer>`;
   dialog.querySelector<HTMLButtonElement>('#distanceMode')!.onclick = () => switchDistance(seed);
@@ -85,7 +86,17 @@ export function showGuide(dialog: HTMLDialogElement, touch: boolean) {
     jump = touch ? 'Jump' : 'Space',
     flip = touch ? 'Flip' : 'B';
   const moves = [
+    ['Check or counter', touch ? 'Hit / Counter' : 'F',
+      'Carve close for a shoulder check. Counter on red or steer away to slip past.'],
+    ['Brace', touch ? 'Brace' : '↓',
+      'Tap when the warning turns gold to absorb the check and keep your Flow. Steer against a skid to recover.'],
+    ['Tail press', touch ? 'Press' : 'B',
+      'On packed snow, release Boost and tap once to balance over the tail.'],
+    ['Butter 180°', '‹ or › + ' + (touch ? 'Press' : 'B'),
+      'Turn as you press to pivot on the snow and ride switch. A second butter puts your usual foot back in front.'],
     ['Takeoff', jump, 'Tap as you reach a blue lip. Ride through without tapping for a lower jump.'],
+    ['Air 180°', touch ? '180°' : 'Space',
+      'Tap Jump again early in the air to change stance. Add a spinning grab for 540° or 900° on a big jump.'],
     ['Indy grab', hit, 'Tap once in the air with no direction held.'],
     [
       'Nose or tail',
@@ -99,7 +110,7 @@ export function showGuide(dialog: HTMLDialogElement, touch: boolean) {
     ],
     [
       'Method or melon',
-      'Switch + ' + hit,
+      'Change turn + ' + hit,
       'After a spinning grab, release the turn and grab for a method. Switch sides for a melon.'
     ],
     [
@@ -108,11 +119,8 @@ export function showGuide(dialog: HTMLDialogElement, touch: boolean) {
       'Tap early on a big jump. Hold right for a frontflip. Add a grab or spin during the flip.'
     ],
     ['Perfect landing', jump, 'Tap as the marker crosses gold to bend your knees and carry speed out.'],
-    [
-      'Shoulder check',
-      touch ? 'Hit' : 'F',
-      'Carve toward a rider as you make contact. Counter during the red warning or carve away.'
-    ]
+    ['Hand drag', 'Hold ‹ or ›',
+      'Commit to a deep carve at speed. The rider reaches for the snow. Change edges and link turns for boost.']
   ];
   dialog.innerHTML = `<header><div><small>Summit 3D &nbsp; / &nbsp; Rider guide</small><h2 id="trailheading">Tricks &amp; contact</h2></div>
     <button id="closeTrails">Back</button></header>

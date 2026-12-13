@@ -42,27 +42,53 @@ export class Freestyle {
   private queued = false;
   private steer = 0;
   private lastTap = -1;
+  private halfFrom = -1;
+  private fromSwitch = false;
   get turns() {
     return Math.abs(this.yaw.target);
+  }
+  get switches() {
+    return this.halfFrom >= 0;
+  }
+  // Spot the new downhill shoulder during the requested half turn. An
+  // additional 360 must not unwind a stance already earned in mid-air.
+  switchBlend(r: Racer) {
+    if (!this.switches || !r.air) return Number(r.switch);
+    const turn = smooth(0.05, 0.46, Math.abs(r.spin) - this.halfFrom);
+    return r.switch ? 1 - turn : turn;
   }
   get flipped() {
     return !!this.pitch.target;
   }
   get moves() {
-    return this.turns + this.holds.length + Number(this.flipped);
+    return Math.ceil(this.turns) + this.holds.length + Number(this.flipped);
   }
   canFlip(r: Racer) {
     return !this.flipped && r.flight >= 1.25 && r.flight - r.air >= 0.88 && !r.brace;
   }
+  private canExtend(r: Racer, extra: number) {
+    // Budget for the unfinished rotation as well as the new one, and
+    // reserve 130 ms for spotting the snow before touchdown.
+    const pending = this.turns - Math.abs(r.spin);
+    return this.turns + extra <= 3 && r.flight - r.air > 0.13 + 0.435 * (extra + pending);
+  }
   canSpin(r: Racer) {
-    const budget = r.flight - r.air;
     return (
-      this.turns < 3 &&
       !r.brace &&
       r.flight > 1 &&
-      (this.turns === 0
-        ? budget >= 0.44 && r.progress < 0.56
-        : budget > 0.13 + 0.435 * (1 + this.turns - Math.abs(r.spin)))
+      (this.turns === 0 ? r.flight - r.air >= 0.44 && r.progress < 0.56 : this.canExtend(r, 1))
+    );
+  }
+  canHalf(r: Racer) {
+    // Leave the approach to touchdown entirely for the landing input.
+    return (
+      !this.switches &&
+      r.air >= 0.1 &&
+      r.progress < 0.65 &&
+      !r.stun &&
+      !r.brace &&
+      !r.canBrace &&
+      this.canExtend(r, 0.5)
     );
   }
   canGrab(r: Racer) {
@@ -89,6 +115,15 @@ export class Freestyle {
       this.steer = Math.sign(input.steer);
       this.queued = true;
       this.lastTap = r.air;
+    }
+    if (input.jump && this.canHalf(r)) {
+      // A tapped direction starts the rotation. After a spinning grab,
+      // preserve angular momentum even if the rider steers back across.
+      r.spinDir ||= Math.sign(input.steer || (this.queued && this.steer) || (r.switch ? -1 : 1));
+      this.halfFrom = this.turns;
+      const pending = this.turns - Math.abs(r.spin);
+      this.yaw.add(r.air, r.spinDir * 0.5, Math.min(left - 0.075, 0.6 + 0.62 * pending));
+      moved = true;
     }
     if (this.queued && r.air >= Math.min(0.11, 0.13 * r.flight)) {
       this.queued = false;
@@ -121,6 +156,7 @@ export class Freestyle {
         moved = true;
       }
     }
+    if (moved) this.fromSwitch = r.switch;
     return moved;
   }
   pose(r: Racer) {
@@ -132,7 +168,7 @@ export class Freestyle {
     if (this.flipped) parts.push(this.pitch.target > 0 ? 'Backflip' : 'Frontflip');
     if (this.turns) parts.push(this.turns * 360 + '°');
     if (this.holds.length) parts.push(names[this.grab] + (this.moves === 1 ? ' grab' : ''));
-    return parts.join('  ·  ');
+    return (this.fromSwitch ? 'Switch ' : '') + parts.join('  ·  ');
   }
   get complete() {
     return (
@@ -141,7 +177,10 @@ export class Freestyle {
   }
   get points() {
     return (
-      this.turns * 300 + Number(this.flipped) * 540 + (this.holds.length ? 320 + (this.holds.length - 1) * 245 : 0)
+      this.turns * 300 +
+      Number(this.flipped) * 540 +
+      (this.holds.length ? 320 + (this.holds.length - 1) * 245 : 0) +
+      (this.fromSwitch ? 100 : 0)
     );
   }
 }

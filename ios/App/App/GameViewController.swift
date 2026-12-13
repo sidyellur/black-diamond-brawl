@@ -36,8 +36,8 @@ final class GameViewController: CAPBridgeViewController {
             window.__nativeTestErrors = [];
             window.addEventListener('error', e => window.__nativeTestErrors.push(String(e.message)));
             window.addEventListener('unhandledrejection', e => window.__nativeTestErrors.push(String(e.reason)));
-            // Fixed course fixture; gameplay/input and its save path are unmodified.
-            history.replaceState(null, '', '?seed=202');
+            // Existing Phaser tests exercise the compatibility renderer.
+            history.replaceState(null, '', '?classic=1&seed=202');
             """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 

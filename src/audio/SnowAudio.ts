@@ -1,6 +1,6 @@
 import { seededRandom, type Voice } from './voice';
 
-export type ContactSound = 'takeoff' | 'landing' | 'check' | 'brush';
+export type ContactSound = 'takeoff' | 'landing' | 'check' | 'slam' | 'brush';
 
 const clamp = (n: number) => Math.max(0, Math.min(1, n));
 
@@ -71,17 +71,21 @@ export class SnowLayers {
     this.strip.start();
   }
 
-  set(speed01: number, edge: number, braking: boolean, powder: boolean, now: number): void {
+  set(speed01: number, edge: number, braking: boolean, powder: boolean, now: number, skid = 0): void {
     const speed = Math.max(0, Math.min(1.35, speed01));
-    const angle = Math.max(-1, Math.min(1, edge));
-    const pressure = braking ? 1.22 : angle * angle;
-    const rate = 0.33 + speed * 0.67;
-    const body = speed * (0.65 + pressure * 0.64) * (powder ? 1.24 : 1);
+    // A skidding board chatters across the fall line even as the rider slows
+    // and releases the edge. Bring back carving smoothly as the skid clears.
+    const slide = clamp(Math.abs(skid));
+    const angle = Math.max(-1, Math.min(1, edge * (1 - slide) + skid));
+    const pressure = Math.max(braking ? 1.22 : angle * angle, slide * 1.2);
+    const rate = 0.33 + speed * 0.67 + 0.19 * slide;
+    const body = speed * (0.65 + pressure * 0.64 + slide * 0.52) * (powder ? 1.24 : 1);
     const bite = (0.09 + 1.24 * pressure) * speed * (powder ? 0.24 : 1);
     this.strip.playbackRate.setTargetAtTime(rate, now, 0.036);
     this.pan?.pan.setTargetAtTime(0.74 * angle, now, 0.024);
     this.base.frequency.setTargetAtTime((460 + speed * 690) * (powder ? 0.59 : 1), now, 0.05);
-    this.edge.frequency.setTargetAtTime((1450 + 1170 * speed + pressure * 1390) * (powder ? 0.45 : 1), now, 0.03);
+    const edgeHz = 1450 + 1170 * speed + pressure * (1390 - 760 * slide);
+    this.edge.frequency.setTargetAtTime(edgeHz * (powder ? 0.45 : 1), now, 0.03);
     // Unload promptly at a lip. Carving and braking build pressure more slowly.
     this.baseGain.gain.setTargetAtTime(body, now, speed ? 0.055 : 0.012);
     this.edgeGain.gain.setTargetAtTime(bite, now, speed ? 0.031 : 0.009);
@@ -106,7 +110,7 @@ export class SnowLayers {
 }
 
 /** Short, separately spatialized events. The mids carry the impact on phone speakers. */
-export function contactSound(v: Voice, kind: ContactSound, power: number): void {
+export function contactSound(v: Voice, kind: ContactSound, power: number, knockdown = false): void {
   const p = clamp(power);
   v.level = 0.28 + 0.72 * p;
   switch (kind) {
@@ -128,19 +132,41 @@ export function contactSound(v: Voice, kind: ContactSound, power: number): void 
       }
       break;
     }
-    case 'check':
-      // Jacket slap, muffled shoulder contact, then the board rattles sideways.
-      v.hit('highpass', 2350, 0, 0.063, 0.38);
-      v.hit('bandpass', 1250, 0, 0.21, 0.77, { f1: 370, q: 0.6 });
-      v.tone('triangle', 350 - 72 * p, 125, 0.002, 0.17, 0.58, { lowpass: 1300 });
-      v.tone('sine', 128, 48, 0.008, 0.22 + p * 0.13, 0.62);
-      v.hit('lowpass', 1800, 0.038, 0.19, 0.65, { f1: 550 });
-      v.hit('bandpass', 3150, 0.058, 0.36, 0.42, { attack: 0.024, f1: 1200 });
-      break;
     case 'brush':
-      v.hit('bandpass', 1950, 0, 0.19, 0.54, { attack: 0.016, f1: 4200, q: 0.7 });
-      v.hit('highpass', 3420, 0.018, 0.05, 0.26);
-      v.tone('triangle', 365, 233, 0.016, 0.092, 0.22);
+      // Coats passing close by and a brief scrape as the boards separate.
+      v.level = 0.1 + 0.7 * p;
+      v.hit('bandpass', 1780, 0, 0.21, 0.44, { attack: 0.014, f1: 2900, q: 0.55 });
+      v.hit('lowpass', 2100, 0.032, 0.15, 0.57, { attack: 0.008, f1: 810 });
       break;
+    case 'check': {
+      // A glancing contact is mostly fabric. More weight compresses the
+      // jackets together and drives the broad side of the board into snow.
+      v.level = 0.08 + 0.92 * p;
+      const delay = 0.021 - 0.013 * p + 0.004 * v.rand();
+      v.hit('bandpass', 2480, 0, 0.17, 0.48, { attack: 0.006, f1: 1210, q: 0.53 });
+      v.hit('lowpass', 1140, delay, 0.23, 0.66 + 0.64 * p, { attack: 0.004, f1: 340 });
+      v.hit('bandpass', 255, delay, 0.2 + p * 0.14, 1.6 * p, { attack: 0.009, f1: 122, q: 0.62 });
+      const slip = 0.036 + 0.018 * v.rand();
+      v.hit('bandpass', 1830, slip, 0.32 + 0.14 * p, 0.52, { attack: 0.024, f1: 690, q: 0.5 });
+      // An upright rider sets an edge again. A fall continues into a separate
+      // snow contact event timed by the simulation.
+      if (!knockdown) {
+        v.hit('bandpass', 2920, slip + 0.044 * p, 0.21, 0.38 * p, { attack: 0.016, f1: 1340 });
+      }
+      break;
+    }
+    case 'slam': {
+      // The shoulder sinks into snow first, then the board drags through
+      // softer patches as the rider slides. The source follows the fall.
+      v.level = p;
+      v.hit('lowpass', 940, 0, 0.32, 1.4, { attack: 0.008, f1: 315 });
+      v.hit('bandpass', 245, 0.006, 0.35, 1.64, { attack: 0.014, f1: 118, q: 0.6 });
+      v.hit('bandpass', 1560, 0.018, 0.72, 0.54, { attack: 0.045, f1: 550, q: 0.49 });
+      for (let i = 0; i < 3; i++) {
+        const skip = 0.067 + i * 0.071 + 0.042 * v.rand();
+        v.hit('bandpass', 2630 - 560 * i, skip, 0.25, 0.31 - 0.054 * i, { attack: 0.018, q: 0.57 });
+      }
+      break;
+    }
   }
 }

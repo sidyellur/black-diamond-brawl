@@ -47,7 +47,7 @@ export class BootScene extends Phaser.Scene {
       return;
     }
 
-    // `?soundcheck=1` opens the Sound Check screen: every sound effect and the music, one tap each.
+    // `?soundcheck=1` opens the Sound Check screen: every sound effect, one tap each.
     if (new URLSearchParams(window.location.search).has('soundcheck')) {
       this.scene.start('SoundCheckScene');
       return;

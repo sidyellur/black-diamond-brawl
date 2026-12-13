@@ -61,7 +61,7 @@ try {
   const context = await browser.newContext({ viewport: { width: 960, height: 540 }, reducedMotion: 'reduce' });
   page = await context.newPage(); page.setDefaultTimeout(45000);
   page.on('pageerror', error => errors.push(String(error)));
-  await page.goto(`${base}/?seed=42`, { waitUntil: 'networkidle' });
+  await page.goto(`${base}/?classic=1&seed=42`, { waitUntil: 'networkidle' });
   await scene('TitleScene');
   phase = 'title modes and reduced motion';
   await layout('TitleScene');
@@ -177,7 +177,7 @@ try {
   phase = 'touch menu routes on a landscape phone';
   const touch = await browser.newContext({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
   page = await touch.newPage(); page.setDefaultTimeout(45000); page.on('pageerror', error => errors.push(String(error)));
-  await page.goto(`${base}/?seed=42&touch=1`, { waitUntil: 'networkidle' }); await scene('TitleScene');
+  await page.goto(`${base}/?classic=1&seed=42&touch=1`, { waitUntil: 'networkidle' }); await scene('TitleScene');
   await tap(826, 416); await scene('LockerScene');
   check('touch opens locker and preserves safe menu bounds', true); await layout('LockerScene');
   await tap(188, 480); await scene('TitleScene');

@@ -47,10 +47,12 @@ export function start() {
   const pointers = new Map<number, string>();
   const input = neutral();
   let tapLeft = 0,
-    tapRight = 0;
+    tapRight = 0,
+    tapBrake = false;
   const held = (name: string) => keys.has(name) || Array.from(pointers.values()).includes(name);
   function clear() {
     tapLeft = tapRight = 0;
+    tapBrake = false;
     keys.clear();
     pointers.clear();
     Object.assign(input, neutral());
@@ -63,11 +65,9 @@ export function start() {
     if (next !== 'race') {
       audio.ride(0);
       audio.grind(0, 0);
-      audio.stopMusic();
       audio.cutEffects();
     }
     ui.get('#sound').textContent = audio.isMuted ? 'Sound off' : 'Sound on';
-    ui.get('#music').textContent = audio.isMusicOn ? 'Music on' : 'Music off';
   }
   function play(restart = false) {
     if (!active() || (screen === 'race' && !restart)) return;
@@ -82,7 +82,7 @@ export function start() {
       ghost = previous.time && previous.seed === seed && ui.ghostOn ? new PaceGhost(previous) : null;
       finish = 0;
       remaining = 2;
-    } else if (!remaining) audio.startMusic();
+    }
     last = performance.now();
     clock = 0;
     menu('race');
@@ -143,10 +143,12 @@ export function start() {
     });
   }
   menu('ready');
-  ui.get('#back').onclick = () => {
-    const link = new URL(location.href);
-    link.searchParams.delete('summit');
-    location.assign(link.href);
+  ui.get('#quit').onclick = () => {
+    if (screen !== 'paused') return;
+    run = new SummitRun(seed);
+    ghost = null;
+    view.reset();
+    menu('ready');
   };
   ui.get('#manual').onclick = () => showGuide(dialog, touch);
   ui.get('#map').onclick = () => showTrails(dialog, ui.book, seed);
@@ -163,10 +165,6 @@ export function start() {
   ui.get('#pause').onclick = pause;
   ui.get('#replay').onclick = watch;
   ui.get('#return').onclick = stopReplay;
-  ui.get('#music').onclick = () => {
-    audio.toggleMusic();
-    menu(screen);
-  };
   ui.get('#sound').onclick = () => {
     audio.toggle();
     menu(screen);
@@ -175,17 +173,22 @@ export function start() {
   function press(key: string) {
     if (screen !== 'race' || remaining > 0 || !active()) return;
     // A tap shorter than a render frame still sets an edge for 100 ms.
-    if (key === 'left') {
+    if (key === 'brake' || (key === 'left' && held('right')) || (key === 'right' && held('left'))) {
+      // Preserve a short brake tap for the next simulation tick, including
+      // a two-finger tap entirely between frames. Don't leave a turn queued.
+      tapBrake = true;
+      tapLeft = tapRight = 0;
+    } else if (key === 'left') {
       tapLeft = 0.1;
       tapRight = 0;
-    }
-    if (key === 'right') {
+    } else if (key === 'right') {
       tapRight = 0.1;
       tapLeft = 0;
     }
     // A fresh boost tap aloft flips the board. Holding a tuck through
     // takeoff never triggers a trick automatically.
-    if ((key === 'boost' || key === 'flip') && run.player.air) input.flip = true;
+    if (key === 'flip' || (key === 'boost' && run.player.air)) input.flip = true;
+    if (key === 'press' && !run.player.air) input.flip = true;
     if (key === 'hit') input.hit = true;
     if (key === 'jump') input.jump = true;
   }
@@ -253,7 +256,6 @@ export function start() {
     if (e.code === 'Escape' || e.code === 'KeyP') {
       if (screen === 'race') pause();
       else if (screen === 'paused') play();
-      else ui.get('#back').click();
       return;
     }
     if (screen !== 'race' && (e.code === 'Enter' || e.code === 'Space')) {
@@ -315,8 +317,8 @@ export function start() {
     for (const e of r.events) {
       const pan =
         e.pan ?? (e.sound === 'rivalWarning' && r.threat ? Math.sign(r.threat.x - r.player.x) * 0.75 : 0);
-      if (e.impact) audio.impact(e.impact, e.power ?? 0.5, pan);
-      if (!e.impact || e.sound === 'trickLand' || e.sound === 'counter') {
+      if (e.impact) audio.impact(e.impact, e.power ?? 0.5, pan, e.knockdown);
+      if (!e.impact || e.sound === 'trickLand') {
         audio.play(e.sound, { step: r.combo, pan, intensity: e.impact ? 0.45 : 1 });
       }
     }
@@ -324,7 +326,8 @@ export function start() {
 
   function surfaceSound(r: SummitRun) {
     const p = r.player;
-    audio.snow(p.speed / 23, p.edge, p.braking, p.powder, !!p.air, !!p.grind, r.boosting);
+    const scrape = p.contact.skid || Math.sin(Math.PI * p.butter.turn) * 0.6;
+    audio.snow(p.speed / 23, p.edge, p.braking, p.powder, !!p.air, !!p.grind, r.boosting, scrape);
     audio.grind(p.grind ? p.speed / 23 : 0, p.grind?.balance ?? 0);
   }
 
@@ -344,20 +347,23 @@ export function start() {
       return;
     }
     if (screen === 'result' && finish >= 1) return;
+    let rideTime = 0;
     if (screen === 'race') {
       if (remaining > 0) {
         remaining = Math.max(0, remaining - dt);
         if (!remaining) {
-          audio.startMusic();
           audio.play('go');
         }
       } else {
         const left = held('left'),
           right = held('right');
         input.boost = held('boost');
-        input.brake = (left && right) || held('brake');
+        const brake = (left && right) || held('brake');
         clock += dt;
+        const before = run.time;
         while (clock >= STEP && !run.player.finish) {
+          input.brake = brake || tapBrake;
+          tapBrake = false;
           input.steer = Number(right || tapRight > 0) - Number(left || tapLeft > 0);
           tapLeft = Math.max(0, tapLeft - STEP);
           tapRight = Math.max(0, tapRight - STEP);
@@ -370,7 +376,8 @@ export function start() {
           playEvents(run);
         }
         const p = run.player;
-        audio.setFlow(run.combo);
+        // Particles and camera springs follow the same time base as riders.
+        rideTime = run.time - before;
         surfaceSound(run);
         if (p.finish) {
           const current = readProgress();
@@ -388,7 +395,7 @@ export function start() {
     if (screen === 'result') finish = Math.min(1, finish + dt * 0.4);
     const intro = screen === 'ready' ? 1 : smooth(0, 2, remaining);
     const shadow = screen === 'race' ? ghost?.run.player : undefined;
-    view.draw(run, screen === 'race' && !remaining ? dt : 0, wall, intro, smooth(0, 1, finish), undefined, shadow);
+    view.draw(run, rideTime, wall, intro, smooth(0, 1, finish), undefined, shadow);
     if (screen === 'race') ui.update(run, view.camera, remaining, reduced, shadow);
   }
   view.draw(run, 0, 0, 1, 0);

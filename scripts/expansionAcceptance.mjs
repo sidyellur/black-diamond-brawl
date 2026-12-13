@@ -20,7 +20,7 @@ const shot = name => page.screenshot({ path: `.verify/expansion-${name}.png` });
 const tap = async (x,y) => { const b = await page.locator('canvas').boundingBox(); await page.mouse.click(b.x+x*b.width/960,b.y+y*b.height/540); };
 try {
   phase = 'four real-input practice lessons';
-  await page.goto(`${base}/?seed=42`, { waitUntil: 'networkidle' }); await scene('TitleScene');
+  await page.goto(`${base}/?classic=1&seed=42`, { waitUntil: 'networkidle' }); await scene('TitleScene');
   await page.keyboard.press('KeyP'); await scene('RaceScene'); await shot('practice-countdown'); await ready();
   check('bully lesson teaches the real roster identity SLATE', await page.evaluate(() => window.__game.scene.getScene('RaceScene').aiRiders[0].params.name==='SLATE'));
   await page.evaluate(() => {
@@ -78,7 +78,7 @@ try {
   await page.keyboard.press('Escape'); await tap(480,375); await scene('TitleScene');
 
   phase = 'complete natural course and ghost capture';
-  await page.goto(`${base}/?seed=202`, { waitUntil: 'networkidle' }); await scene('TitleScene');
+  await page.goto(`${base}/?classic=1&seed=202`, { waitUntil: 'networkidle' }); await scene('TitleScene');
   await page.keyboard.press('Enter'); await scene('RaceScene'); await ready();
   const run = await page.evaluate(naturalRaceDriver, {});
   writeFileSync('.verify/expansion-natural-run.json', JSON.stringify(run, null, 2));
@@ -140,7 +140,7 @@ try {
   }
   check('all three themed sections render through production projection',true);
   phase='complete natural three-race championship';
-  await page.goto(`${base}/?seed=202`, { waitUntil: 'networkidle' }); await scene('TitleScene');
+  await page.goto(`${base}/?classic=1&seed=202`, { waitUntil: 'networkidle' }); await scene('TitleScene');
   await page.keyboard.press('KeyC'); await scene('CupScene');
   await page.keyboard.press('Enter'); await scene('RaceScene');
   const cupRuns=[];
@@ -155,7 +155,7 @@ try {
     check(`natural cup round ${round+1} commits standings once`, result.cup.rounds.length===round+1 && result.breakdown.finished);
     if (round===0) {
       // Actual saved cup survives reload before the second natural race.
-      await page.goto(`${base}/?seed=202`, {waitUntil:'networkidle'}); await scene('TitleScene');
+      await page.goto(`${base}/?classic=1&seed=202`, {waitUntil:'networkidle'}); await scene('TitleScene');
       await page.keyboard.press('KeyC'); await scene('CupScene');
     }
     await page.keyboard.press('Enter'); await scene(round===2?'CupScene':'RaceScene');

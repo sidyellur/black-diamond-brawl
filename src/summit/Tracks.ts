@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { height, smooth } from './course';
-import { Spray } from './Spray';
+import { SnowContact, Spray } from './Spray';
+import { boardYaw } from './BoardLine';
 import type { Racer } from './run';
 
 const RIDERS = 5;
@@ -8,7 +9,7 @@ const SEGMENTS = 96;
 const QUADS = RIDERS * (SEGMENTS + 1);
 
 function trace() {
-  return { d: -100, x: 0, width: 0, edge: 0, pressure: 0, slot: 0, load: 0, joined: false };
+  return { d: -100, x: 0, width: 0, edge: 0, pressure: 0, wash: 0, slot: 0, air: false, joined: false };
 }
 
 // Every board leaves a compressed strip flanked by a cut edge and a bank
@@ -17,14 +18,17 @@ function trace() {
 export class Tracks {
   readonly root = new T.Group();
   private readonly spray = new Spray();
+  private readonly patch = new SnowContact();
   private readonly traces = Array.from({ length: RIDERS }, trace);
   private readonly positions = new T.BufferAttribute(new Float32Array(QUADS * 12), 3).setUsage(T.DynamicDrawUsage);
   private readonly imprint = new T.BufferAttribute(new Float32Array(QUADS * 16), 4).setUsage(T.DynamicDrawUsage);
+  private readonly wash = new T.BufferAttribute(new Float32Array(QUADS * 4), 1).setUsage(T.DynamicDrawUsage);
 
   constructor() {
     const geo = new T.BufferGeometry();
     geo.setAttribute('position', this.positions);
     geo.setAttribute('imprint', this.imprint);
+    geo.setAttribute('wash', this.wash);
     const indices: number[] = [];
     for (let i = 0; i < QUADS * 4; i += 4) indices.push(i, i + 1, i + 2, i + 2, i + 1, i + 3);
     geo.setIndex(indices);
@@ -37,14 +41,18 @@ export class Tracks {
       polygonOffsetUnits: -1,
       vertexShader: `
         attribute vec4 imprint;
+        attribute float wash;
         varying vec4 stamp;
+        varying float skid;
         void main() {
           vec4 p = modelViewMatrix * vec4(position,1.);
+          skid = wash;
           stamp = vec4(imprint.xy, imprint.z*(1.-smoothstep(14.,42.,-p.z)),imprint.w);
           gl_Position = projectionMatrix * p;
         }`,
       fragmentShader: `
         varying vec4 stamp;
+        varying float skid;
         void main(){
           if (stamp.z < 0.) {
             float shade = max(0., 1.-dot(stamp.xy,stamp.xy));
@@ -52,14 +60,18 @@ export class Tracks {
             return;
           }
           float v = stamp.y;
-          float x = stamp.x + .021*sin(v*26.) + .03*sin(v*9.);
+          // A rolling edge cuts a line. A sideways board scuffs a wide,
+          // broken swathe of churned snow without two parallel grooves.
+          float x = stamp.x + (.012+.032*skid)*sin(v*8. + stamp.x*3.) + .014*sin(v*23.);
           float u = abs(x);
-          float edge = clamp(1.+x*stamp.w*1.7,.08,1.35);
-          float grooves = .54+.12*sin(u*84.+v*.72)+.09*sin(u*37.);
-          float cut = 1.-smoothstep(.02,.13,abs(u-.56));
-          float berm = 1.-smoothstep(.0,.16,abs(u-.77));
-          float depth = .42*grooves*(1.-smoothstep(.35,.76,u))+.41*cut;
+          float edge = clamp(1.+x*stamp.w*1.6,.12,1.35);
+          float grains = .5 + .28*sin(x*38.+v*15.) + .22*sin(x*51.-v*11.);
+          float grooves = .5+.18*grains+.07*sin(u*37.);
+          float cut = (1.-smoothstep(.02,.13,abs(u-.56)))*(1.-.83*skid);
+          float berm = 1.-smoothstep(.0,.17,abs(u-.77+.05*skid*grains));
+          float depth = (.39*grooves + .24*skid*grains)*(1.-smoothstep(.35,.76,u))+.41*cut;
           vec3 color = mix(vec3(.28,.44,.62),vec3(1.),berm);
+          berm *= .85-.26*skid;
           gl_FragColor = vec4(color,(depth+.82*berm)*stamp.z*edge);
         }`
     });
@@ -82,10 +94,11 @@ export class Tracks {
     const t = this.traces[r.id];
     const dist = d - t.d;
     if (dist >= 0 && dist < 0.19) return;
-    const skid = Math.max(Number(r.braking), r.contact.force, Math.min(1, r.stun * 3));
+    const { scrape, hip } = this.patch;
     const edge = Math.abs(r.edge);
-    const w = 0.192 - edge * 0.048 + skid * 0.28 + r.load * 0.14 + Number(r.powder) * 0.08;
-    const intensity = 0.38 + 0.34 * edge + 0.15 * skid + 0.12 * r.load;
+    const wash = Math.max(scrape, Math.abs(hip));
+    const w = 0.19 - edge * 0.045 + scrape * 0.54 + Math.abs(hip) * 0.17 + Number(r.powder) * 0.08;
+    const intensity = 0.38 + 0.34 * edge + 0.21 * wash + 0.07 * r.load;
     if (dist > 0 && dist < 4) {
       const count = Math.ceil(dist / 0.7);
       for (let j = 1; j <= count; j++) {
@@ -93,6 +106,7 @@ export class Tracks {
         const cx = t.x + (x - t.x) * fraction;
         const cd = t.d + dist * fraction;
         const width = t.width + (w - t.width) * fraction;
+        const churn = t.wash + (wash - t.wash) * fraction;
         const k = 4 * (SEGMENTS * r.id + t.slot);
         const previous = 4 * (SEGMENTS * r.id + ((t.slot + SEGMENTS - 1) % SEGMENTS)) + 2;
         if (j === 1 && !t.joined) {
@@ -100,22 +114,29 @@ export class Tracks {
           this.positions.setXYZ(k + 1, t.x + t.width, height(t.x + t.width, t.d) + 0.018, -t.d);
           this.imprint.setXYZW(k, -1, t.d, t.pressure, t.edge);
           this.imprint.setXYZW(k + 1, 1, t.d, t.pressure, t.edge);
+          this.wash.setX(k, t.wash);
+          this.wash.setX(k + 1, t.wash);
         } else {
           this.positions.copyAt(k, this.positions, previous);
           this.positions.copyAt(k + 1, this.positions, previous + 1);
           this.imprint.copyAt(k, this.imprint, previous);
           this.imprint.copyAt(k + 1, this.imprint, previous + 1);
+          this.wash.copyAt(k, this.wash, previous);
+          this.wash.copyAt(k + 1, this.wash, previous + 1);
         }
         this.positions.setXYZ(k + 2, cx - width, height(cx - width, cd) + 0.018, -cd);
         this.positions.setXYZ(k + 3, cx + width, height(cx + width, cd) + 0.018, -cd);
         this.imprint.setXYZW(k + 2, -1, cd, intensity, r.edge);
         this.imprint.setXYZW(k + 3, 1, cd, intensity, r.edge);
+        this.wash.setX(k + 2, churn);
+        this.wash.setX(k + 3, churn);
         t.slot = (t.slot + 1) % SEGMENTS;
       }
     }
     t.x = x;
     t.d = d;
     t.width = w;
+    t.wash = wash;
     t.pressure = intensity;
     t.edge = r.edge;
     t.joined = dist > 0 && dist < 4;
@@ -128,34 +149,38 @@ export class Tracks {
       const k = 4 * (RIDERS * SEGMENTS + id);
       const slope = (height(x, d + 0.8) - height(x, d - 0.8)) / 1.6;
       const bank = (height(x + 0.45, d) - height(x - 0.45, d)) / 0.9;
-      const yaw = 0.19 - Math.atan2(r.vx, r.speed) * 1.38 - r.edge * 0.15 + r.contact.kick * 0.22;
+      const yaw = boardYaw(r, reduced);
       const cos = Math.cos(yaw),
         sin = Math.sin(yaw);
+      this.patch.sample(r, sin, cos);
+      const { scrape, hip } = this.patch;
       const visible = !!(visibleMask & (1 << id));
-      const shade = !visible ? 0 : -0.68 + smooth(0, 2, r.clearance) * 0.58;
+      const shade = !visible ? 0 : -0.68 + smooth(0, 2, r.clearance) * 0.58 - 0.11 * Math.abs(hip);
       const y = height(x, d) + 0.043;
       for (let j = 0; j < 4; j++) {
         const side = j % 2 ? 1 : -1;
         const end = j < 2 ? -1 : 1;
-        const dx = 0.72 * cos * side + 1.3 * sin * end;
-        const dz = -0.72 * sin * side + 1.3 * cos * end;
+        // Extend the soft contact shadow under the hip as it takes weight.
+        const across = (0.72 + 0.36 * Math.abs(hip)) * side + 0.34 * hip;
+        const dx = across * cos + 1.3 * sin * end;
+        const dz = -across * sin + 1.3 * cos * end;
         this.positions.setXYZ(k + j, x + dx, y - dz * slope + dx * bank, -d + dz);
         this.imprint.setXYZW(k + j, side, end, shade, 0);
       }
       if (r.air || r.grind) {
         t.d = -100;
-        t.load = 0;
+        t.air = !!r.air;
         continue;
       }
       if (!dt || r.finish) continue;
-      this.cut(r, x + 0.34 * sin, d - 0.34 * cos);
-      const force = Math.max(r.load, r.contact.force);
-      const burst = force > t.load + 0.17 ? force : 0;
-      t.load = force;
+      const tail = 0.34 * (1 - scrape) + 0.2 * r.butter.press;
+      this.cut(r, x + tail * sin + 0.26 * hip * cos, d - tail * cos + 0.26 * hip * sin);
+      const landing = t.air ? r.load : 0;
+      t.air = false;
       const proximity = 1 - smooth(14, 34, Math.abs(d - racers[0].d));
-      if (visible && !reduced && proximity) this.spray.emit(r, dt, slope, bank, yaw, burst, proximity);
+      if (visible && !reduced && proximity) this.spray.emit(r, dt, slope, bank, this.patch, landing, proximity);
     }
-    this.positions.needsUpdate = this.imprint.needsUpdate = true;
+    this.positions.needsUpdate = this.imprint.needsUpdate = this.wash.needsUpdate = true;
     this.spray.advance(dt, px, reduced);
   }
 }

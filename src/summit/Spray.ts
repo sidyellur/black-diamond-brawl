@@ -1,10 +1,10 @@
 import * as T from 'three';
 import { mulberry32 } from '../track/prng';
 import { clamp, smooth } from './course';
+import { SLAM_PROGRESS } from './Contact';
 import type { Racer } from './run';
 
-// The red channel is aerated powder, the green one a chipped flake. A few
-// octaves of broken-up edges keep the sunlit mist from looking like smoke.
+// Pack powder, a broken crust silhouette and its facets into one texture.
 function flakes() {
   const side = 96;
   const data = new Uint8Array(side * side * 4);
@@ -26,7 +26,9 @@ function flakes() {
       const d = Math.hypot(x, y);
       const k = 4 * (j * side + i);
       data[k] = 255 * (1 - smooth(0.02, 1, d + n)) * (1 - smooth(0.75, 1, d)) * (0.7 + 0.3 * rand());
-      data[k + 1] = 255 * (1 - smooth(0.58, 0.85, Math.hypot(x, y * 1.25) + n * 0.55));
+      const ridge = Math.max(x - y * 0.5, y + x * 0.6, -x - y * 0.4, -y * 1.3 - x * 0.12, 1.4 * y - x * 0.2);
+      data[k + 1] = 255 * (1 - smooth(0.52, 0.72, ridge + n * 0.26));
+      data[k + 2] = 255 * clamp(0.53 + (x - y + n > 0 ? 0.15 : -0.15) - 0.36 * ridge + n * 0.3, 0, 1);
     }
   }
   const tex = new T.DataTexture(data, side, side);
@@ -36,6 +38,35 @@ function flakes() {
 }
 
 const CAPACITY = 576;
+
+/** What the board and sliding hip are doing to the snow this frame.
+ * Shared by the mark in the surface and the loose snow above it. */
+export class SnowContact {
+  sin = 0;
+  cos = 1;
+  downhill = 0;
+  slip = 0;
+  scrape = 0;
+  hip = 0;
+
+  sample(r: Racer, sin: number, cos: number) {
+    this.sin = sin;
+    this.cos = cos;
+    this.downhill = Math.sqrt(Math.max(r.speed * r.speed * 0.6, r.speed * r.speed - r.vx * r.vx));
+    // Velocity perpendicular to the long edge. A clean carve leaves a
+    // narrow scar even while moving rapidly sideways across the slope.
+    this.slip = r.vx * cos + this.downhill * sin;
+    const shear = smooth(0.22, 0.9, Math.abs(this.slip) / Math.max(1, r.speed));
+    const c = r.contact;
+    this.scrape = Math.max(shear, 0.76 * Math.abs(c.skid), r.braking ? 0.73 : 0);
+    // Board-local side of the rider. Let the hip settle into the snow
+    // and lift clear again as they get the board back beneath them.
+    this.hip = c.knockdown
+      ? Math.sign(c.skid) * smooth(SLAM_PROGRESS - 0.08, SLAM_PROGRESS, c.progress) *
+        (1 - smooth(0.54, 0.78, c.progress))
+      : 0;
+  }
+}
 
 // One batch for all five boards. Integrate from launch time in the vertex
 // shader so a low frame rate doesn't bunch the spray into discrete puffs.
@@ -67,6 +98,7 @@ export class Spray {
         attribute vec4 detail;
         uniform float pixels, clock;
         varying vec4 tint;
+        varying vec2 spin;
         void main() {
           float age = clock - detail.x;
           if (detail.y <= age || age < 0.) {
@@ -78,7 +110,7 @@ export class Spray {
           float t = age / detail.y;
           // Snow crystals keep their momentum. The suspended fraction
           // loses speed quickly as it expands in the board's wake.
-          float drag = mix(2.3,.7,chip);
+          float drag = mix(2.7,.65,chip);
           float travel = (1.-exp(-drag*age))/drag;
           vec3 pos = position + velocity.xyz*travel;
           float fall = 9.81*(age-travel)/drag;
@@ -86,25 +118,31 @@ export class Spray {
           float clearance = .05 + velocity.w*travel - fall;
           vec4 view = modelViewMatrix * vec4(pos,1.);
           gl_Position = projectionMatrix * view;
-          float width = abs(detail.z) * mix(.6+t*1.3,1.,chip);
+          float width = abs(detail.z) * mix(.57+t*1.45,1.,chip);
           float size = .5*pixels*projectionMatrix[1][1]*width / max(.5,-view.z);
           gl_PointSize = clamp(size,1.,128.);
-          float opacity = mix(.69,.98,chip) * (1.-smoothstep(.31,1.,t));
-          tint = vec4(chip,opacity * min(1.,size) * smoothstep(.8,2.2,-view.z),detail.w,clearance/width);
+          float turn = detail.w * 6.28 + (detail.w - .5) * 26. * age;
+          spin = vec2(cos(turn), sin(turn));
+          float opacity = mix(.57,.93,chip) * (1.-smoothstep(.35,1.,t));
+          tint = vec4(chip,opacity * min(1.,size) * smoothstep(1.,2.65,-view.z),detail.w,clearance/width);
         }`,
       fragmentShader: `
         uniform sampler2D sheet;
         varying vec4 tint;
+        varying vec2 spin;
         void main() {
           vec2 coord = gl_PointCoord;
           coord.x = tint.z > .5 ? 1.-coord.x : coord.x;
-          vec2 a = texture2D(sheet,coord).rg;
+          // Tumble the hard pieces, leaving the diffuse part suspended.
+          if (tint.x > .5) coord = mat2(spin, -spin.y, spin.x) * (coord - .5) + .5;
+          vec3 a = texture2D(sheet,coord).rgb;
           float coverage = mix(a.r,a.g,tint.x);
           // Feather the intersection with the local tangent plane.
-          coverage *= smoothstep(-.025,.21,tint.w+.5-coord.y);
+          coverage *= smoothstep(-.025,.21,tint.w+.5-gl_PointCoord.y);
           // Blue self-shadow at the base, high white rim toward the sun.
-          float light = clamp(1.25-1.25*coord.y + .72*(tint.z-.5),0.,1.);
-          vec3 color = mix(vec3(.55,.69,.82),vec3(1.08,1.1,1.11),light);
+          float light = 1.22-1.3*gl_PointCoord.y + .72*(tint.z-.5) + tint.x*(a.b-.47);
+          vec3 shade = mix(vec3(.54,.68,.84),vec3(.43,.6,.76),tint.x);
+          vec3 color = mix(shade,vec3(1.13,1.13,1.11),clamp(light,0.,1.));
           gl_FragColor = vec4(color,tint.y*coverage);
         }`
     });
@@ -121,53 +159,58 @@ export class Spray {
     this.dirty = true;
   }
 
-  emit(r: Racer, dt: number, slope: number, bank: number, yaw: number, burst: number, proximity: number) {
+  emit(r: Racer, dt: number, slope: number, bank: number, patch: SnowContact, landing: number, proximity: number) {
     const rng = this.random;
-    const load = Math.max(r.load, r.contact.force);
+    const { sin, cos, downhill, slip, scrape, hip } = patch;
+    const drag = Math.abs(hip);
     const loose = Number(r.powder);
-    const skid = Math.max(Number(r.braking), r.contact.force, Math.min(1, r.stun * 3));
-    const edge = Math.abs(r.edge);
-    const pressure = clamp(edge + 0.6 * loose + skid + 0.6 * load, 0, 1.5);
-    const speed = clamp(r.speed / 21, 0.3, 1.25);
-    const density = (r.id ? 0.32 : 1) * proximity;
-    const chips = Math.floor(density * (burst * 107 + dt * speed * (20 + pressure * 425)) + rng());
-    const sin = Math.sin(yaw),
-      cos = Math.cos(yaw);
-    const downhill = Math.sqrt(Math.max(r.speed * r.speed * 0.6, r.speed * r.speed - r.vx * r.vx));
+    const press = r.butter.press;
+    const cut = Math.max(Math.abs(r.edge), 0.35 * press);
+    // A check alone cannot throw snow. Material comes off the slipping
+    // edge and from the body ploughing through the surface, per metre.
+    const pressure = clamp(Math.max(cut, scrape) + 0.43 * loose + 0.44 * drag, 0, 1.4);
+    const speed = clamp(r.speed / 21, 0, 1.3);
+    const density = (r.id ? 0.32 + 0.44 * scrape : 1) * proximity;
+    const count = Math.floor(density * (landing * 82 + dt * speed * (19 + pressure * 425)) + rng());
+    if (!count) return;
+
     const norm = 1 / Math.max(0.1, Math.hypot(downhill, r.vx));
-    // Board-local outward normal of the compressed edge. A pop of
-    // displaced snow spreads both ways on landing or an abrupt skid.
-    const collision = r.contact.force > 0.25;
-    const side = -Math.sign(collision ? r.contact.kick : r.edge);
-    const focus = collision ? 0.62 : edge * (1 - skid) * (1 - burst);
-    const strength = Math.max(pressure * 0.81, burst);
-    for (let j = 0; j < chips; j++) {
+    const side = Math.sign(scrape > cut ? slip : press ? sin : -r.edge);
+    const focus = Math.max(cut, scrape) * (1 - landing);
+    const energy = Math.max(speed * Math.min(1.1, pressure), 0.87 * landing);
+    const vertical = energy * (1 - 0.39 * press - 0.28 * drag);
+    const scale = 0.3 + Math.min(1, energy);
+    for (let j = 0; j < count; j++) {
       const n = this.slot++ % CAPACITY;
-      const chip = rng() > 0.31;
-      const dir = side && rng() < focus ? side : rng() < 0.5 ? -1 : 1;
-      const back = 0.12 + rng() * 0.52;
-      const across = dir * (0.1 + rng() * 0.05);
-      const elapsed = burst ? rng() * Math.min(0.04, this.time.value + dt) : ((j + rng()) / chips) * dt;
-      const lateral = dir * speed * (0.3 + (2 + rng() * 5.8) * strength);
-      const lift = (0.3 + (1 + rng() * 4.5) * strength + burst * 1.4) * speed;
-      const carry = 0.49 + rng() * 0.42;
+      const body = drag > 0 && rng() < 0.44 * drag;
+      const chip = rng() > (body ? 0.53 : 0.27);
+      const dir = !body && side && rng() < focus ? side : rng() < 0.5 ? -1 : 1;
+      // Scraping broadside moves the contact line from the tail to
+      // the entire edge. A weighted tail press keeps a single pivot.
+      const span = Math.max(scrape, landing) * (1 - press);
+      const back = body
+        ? (rng() - 0.5) * 0.45
+        : 0.1 + 0.43 * press - 0.65 * span + rng() * (0.56 - 0.45 * press + 0.64 * span);
+      const across = body ? hip * (0.42 + rng() * 0.43) : dir * (0.1 + rng() * 0.05);
+      const elapsed = landing ? rng() * Math.min(0.03, dt) : ((j + rng()) / count) * dt;
+      const launch = rng();
+      const lateral = dir * (0.3 * speed + (1.6 + launch * 4.9 + landing) * energy) * (body ? 0.55 : 1);
+      const lift = 0.22 * speed + (0.7 + launch * 1.6 + rng() * (chip ? 2.45 : 1.75) + landing) * vertical;
+      const carry = (body ? 0.24 : 0.49) + rng() * 0.37;
       const vz = -downhill * carry + lateral * r.vx * norm;
       const vx = r.vx * carry + lateral * downhill * norm;
       const dx = sin * back + cos * across - r.vx * elapsed;
       const dz = cos * back - sin * across + downhill * elapsed;
-      // Start at the local snow plane and inherit its tangent velocity
-      // so chips skim a banked corner instead of vanishing into the hill.
+      // Inherit the tangent velocity on a banked corner.
       this.origin.setXYZ(n, r.x + dx, r.y + 0.05 - slope * dz + bank * dx, -r.d + dz);
       this.velocity.setXYZW(n, vx, lift - slope * vz + bank * vx, vz, lift);
       const width = chip
-        ? (0.01 + Math.pow(rng(), 3) * 0.049) * (0.45 + strength)
-        : -(0.26 + rng() * 0.58) * (0.36 + strength + loose * 0.3);
-      this.detail.setXYZW(n, this.time.value + dt - elapsed, 0.25 + 0.35 * rng(), width, rng());
+        ? (0.009 + Math.pow(rng(), 3) * (0.039 + 0.014 * landing)) * scale
+        : -(0.23 + rng() * 0.53) * (scale + loose * 0.3);
+      this.detail.setXYZW(n, this.time.value + dt - elapsed, 0.24 + 0.32 * rng(), width, rng());
     }
-    if (chips) {
-      this.dirty = true;
-      this.last = this.time.value + dt;
-    }
+    this.dirty = true;
+    this.last = this.time.value + dt;
   }
 
   advance(dt: number, px: number, reduced: boolean) {

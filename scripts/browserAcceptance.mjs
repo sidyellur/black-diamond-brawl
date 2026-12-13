@@ -133,7 +133,7 @@ try {
   // ordinary live frames; the full touch interaction assertions still follow.
   phase = 'initial mobile visual evidence';
   page = await newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-  await page.goto(`${BASE_URL}/?seed=202&touch=1`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE_URL}/?classic=1&seed=202&touch=1`, { waitUntil: 'networkidle' });
   await scene('TitleScene');
   await page.screenshot({ path: `${OUT}/07-mobile-title.png` });
   await clickGame(178, 351, true);
@@ -155,7 +155,7 @@ try {
 
   page = await newPage();
   phase = 'title and countdown';
-  await page.goto(`${BASE_URL}/?seed=101`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE_URL}/?classic=1&seed=101`, { waitUntil: 'networkidle' });
   await scene('TitleScene');
   const originalSeed = await page.evaluate(() => window.__game.scene.getScene('TitleScene').seed);
   await clickGame(420, 351);
@@ -396,7 +396,7 @@ try {
 
   phase = 'portrait touch and pointer cancellation';
   page = await newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-  await page.goto(`${BASE_URL}/?seed=202&touch=1`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE_URL}/?classic=1&seed=202&touch=1`, { waitUntil: 'networkidle' });
   await scene('TitleScene');
   await page.screenshot({ path: `${OUT}/07-mobile-title.png` });
   const touchSession = await page.context().newCDPSession(page);
@@ -528,7 +528,7 @@ try {
 
   phase = 'Canvas compatibility';
   page = await newPage();
-  await page.goto(`${BASE_URL}/?seed=101&renderer=canvas`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE_URL}/?classic=1&seed=101&renderer=canvas`, { waitUntil: 'networkidle' });
   await scene('TitleScene');
   check('explicit Canvas fallback uses the 2D renderer', await page.evaluate(() => window.__game.renderer.type), 1);
   await clickGame(178, 351);

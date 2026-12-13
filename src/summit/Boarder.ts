@@ -10,6 +10,8 @@ import {
   Quaternion,
   Vector3
 } from 'three';
+import { SLAM_PROGRESS } from './Contact';
+import { smooth } from './course';
 import type { Grab } from './Freestyle';
 
 type Vec = [number, number, number];
@@ -652,6 +654,7 @@ export interface BoarderPose {
   grab: number;
   load: number;
   speed: number;
+  /** Seconds remaining in a rock crash or missed landing. */
   wipe: number;
   /** Remaining fraction of the 340 ms shoulder check. */
   swing?: number;
@@ -664,6 +667,15 @@ export interface BoarderPose {
   preload?: number;
   recoil?: number;
   grind?: number;
+  /** Sideways deflection and elapsed fraction of a single loss of balance. */
+  skid?: number;
+  progress?: number;
+  knockdown?: boolean;
+  bracing?: number;
+  /** Foot leading at takeoff, and the live transfer toward riding switch. */
+  switch?: boolean;
+  switchBlend?: number;
+  press?: number;
 }
 
 interface Reach {
@@ -727,6 +739,9 @@ const reaches: Record<Grab, Reach> = {
   }
 };
 
+// The bindings never move. Turn hips, shoulders and gaze toward the new
+// downhill foot during a 180, keeping any grab on its original edge.
+const facing = (yaw: number, stance: number) => Math.PI / 2 + (yaw - Math.PI / 2) * stance;
 const up = new Vector3(0, 1, 0);
 /** Articulated rider in board coordinates. The host owns all root transforms.
  * Legs are solved from fixed bindings and a moving pelvis. Arms use the same
@@ -804,27 +819,56 @@ export class Boarder {
     this.link(lower, this.b, this.joint, length);
   }
 
+  private target([x, y, z]: Vec, stance: number) {
+    return this.axis.set(x, y, z * stance);
+  }
+
+  private attitude(stance: number, pitch: number, yaw: number, roll: number) {
+    return this.q.setFromEuler(this.angle.set(pitch, facing(yaw, stance), roll * stance, 'YXZ'));
+  }
+
   pose(p: BoarderPose): void {
-    const { time, air, load, grab, flip = 0, brace = 0, preload = 0, grind = 0 } = p;
+    const { time, air, grab, flip = 0, brace = 0, preload = 0, grind = 0, press = 0 } = p;
     const reach = reaches[p.trick ?? (p.tail ? 'tail' : 'indy')];
+    const departure = p.switch ? -1 : 1;
+    const stance = p.switchBlend === undefined ? departure : 1 - 2 * p.switchBlend;
     const edge = p.edge * (1 - 0.85 * air);
     const tuck = p.tuck * (1 - air);
     const sideSign = Math.sign(p.swingSide || edge || 1);
-    const swing = Math.min(1, Math.max(0, p.swing ?? 0));
+    const { skid = 0, progress = 0, bracing = 0 } = p;
+    const swing = skid ? 0 : Math.min(1, Math.max(0, p.swing ?? 0));
     const kick = p.recoil ?? 0;
-    // Attacker and victim move on the same frame. A glancing impact
-    // without a swing still pushes the receiver's arms out for balance.
     const driving = swing > 0 && kick * sideSign < 0;
-    const recoil = driving ? kick * 0.38 : kick;
+    // A racing check starts with the knees and rotates through the chest.
+    // On contact the hands and shoulders follow the impulse over several
+    // ticks, while a planted rider can brace and hold a compact stance.
+    const phase = 1 - swing;
+    const plant = progress || p.knockdown ? smooth(0, 0.16, progress) : driving ? smooth(0, 0.18, phase) : 1;
+    const load = p.load * plant;
+    const recoil = kick * plant * (driving ? 0.22 : 0.68);
     const impact = Math.abs(recoil);
-    const wipe = p.wipe * (1 - impact);
-    const phase = 1 - swing * (driving ? 0.64 : 1);
-    // A warning takes up the first 13% of the check. Pull back, plant,
-    // then drive one shoulder through as the other arm opens for balance.
-    const coil = phase < 0.27 ? Math.sin((Math.PI * phase) / 0.27) : 0;
-    const thrust = phase <= 0.15 || phase >= 1 ? 0 : Math.sin(Math.PI * ((phase - 0.15) / 0.85) ** 0.76) ** 1.5;
-    const check = sideSign * (thrust - coil * 0.22);
+    const coil = driving || phase >= 0.29 ? 0 : Math.sin((Math.PI * phase) / 0.29);
+    const thrust = smooth(driving ? 0 : 0.13, driving ? 0.15 : 0.4, phase) * (1 - smooth(0.4, 0.96, phase));
+    const check = sideSign * (thrust - coil * 0.14);
     const cruise = Math.min(1, p.speed / 18);
+    const wipe = smooth(0.74, 0.5, p.wipe) * smooth(0, 0.49, p.wipe) * (1 - air);
+    const release = Math.max(air, load, grind, press, wipe, swing, impact, bracing);
+    const drag = smooth(0.4, 1, Math.abs(edge)) ** 1.4 * cruise * (1 - release);
+
+    // The slipping feet lead. Let the legs fold under the rider, catch the
+    // uphill hip (heels) or bent knee (toes), then push off one planted hand.
+    // The torso comes back over the edge before the legs extend.
+    const tip = Math.abs(skid);
+    const toes = skid > 0;
+    const down = p.knockdown ? smooth(0.035, SLAM_PROGRESS, progress) * (1 - smooth(0.47, 0.91, progress)) : 0;
+    const reachOut = p.knockdown ? smooth(0.06, SLAM_PROGRESS, progress) * (1 - smooth(0.52, 0.79, progress)) : 0;
+    const recover = p.knockdown ? smooth(0.36, 0.7, progress) * (1 - smooth(0.67, 1, progress)) : 0;
+    const fold = down * (1 - 0.52 * recover);
+    const braceSide = toes ? -departure : departure;
+    // Plane of the snow in deck coordinates, allowing for the remaining
+    // bank of the board and its kick as the edge lets go.
+    const incline = 0.25 * edge + 0.12 * skid - 0.14 * kick;
+    const lift = 0.03 * Math.abs(edge);
     const absorb = Math.min(
       1,
       Math.max(
@@ -836,39 +880,57 @@ export class Boarder {
         wipe,
         0.62 * grind,
         0.85 * impact,
-        0.6 * coil
+        0.6 * coil,
+        0.6 * thrust,
+        0.84 * bracing,
+        0.63 * press,
+        tip,
+        recover
       )
     );
     const vibration = (Math.sin(time * 9) + Math.sin(time * 13.5) * 0.38) * 0.011 * cruise * (1 - air);
     const flex = Math.sin(time * 2.8) * 0.012 + vibration;
     const hip = this.hips.position.set(
-      -0.092 + edge * 0.15 - absorb * 0.064 - wipe * 0.15 + 0.105 * check + recoil * 0.08,
-      0.87 - absorb * 0.305 + flex - wipe * 0.24 - thrust * 0.05 - flip * 0.081 + brace * 0.064,
-      -0.023 - tuck * 0.047 + wipe * 0.088 - preload * 0.052 + coil * 0.046
+      -0.092 + edge * 0.15 - absorb * 0.064 - wipe * 0.103 + 0.19 * check + recoil * 0.043 + skid * 0.14,
+      0.87 - absorb * 0.305 + flex - wipe * 0.12 - thrust * 0.021 - flip * 0.081 + brace * 0.064 - recover * 0.112,
+      stance * (-0.023 - tuck * 0.047 + wipe * 0.088 - preload * 0.052 + coil * 0.046) + departure * press * 0.26
     );
-    if (grab) hip.lerp(this.axis.set(...reach.hip), grab);
-    this.hips.rotation.set(0, 1.76, -0.066 * edge, 'YXZ');
+    if (drag) hip.lerp(this.axis.set(edge * 0.27 - 0.08, (edge > 0 ? 0.44 : 0.39) + flex, -0.03 * stance), drag);
+    if (down) {
+      const x = toes ? 0.47 : -0.57;
+      const seat = (toes ? 0.169 : 0.092) + x * incline - lift;
+      hip.lerp(this.axis.set(x, seat + recover * 0.06, -0.11 * braceSide), down);
+    }
+    if (grab) hip.lerp(this.target(reach.hip, departure), grab);
+    this.hips.rotation.set(0, facing(1.76, stance), -0.066 * edge * stance, 'YXZ');
     this.torso.position.copy(hip);
-    const yaw = 2.11 + tuck * 0.26 - edge * 0.069 + Math.abs(check) * 0.53 - grind * 0.47;
+    const yaw = 2.11 + tuck * 0.26 - edge * 0.069 + thrust * 0.63 - grind * 0.47 + tip * 0.23;
     this.torso.rotation.set(
-      0.265 + 0.34 * absorb + 0.41 * wipe + flex + flip * 0.44 - 0.17 * grind,
-      yaw,
-      -0.135 - tuck * 0.21 + check * 0.08 + 0.12 * grind,
+      0.265 + 0.34 * absorb + 0.16 * wipe + flex + flip * 0.44 - 0.17 * grind,
+      facing(yaw, stance),
+      stance * (-0.135 - tuck * 0.21 + 0.12 * grind + press * 0.29),
       'YXZ'
-    );
-    this.torso.quaternion.premultiply(
-      this.q.setFromAxisAngle(this.axis.set(0, 0, 1), -0.26 * edge - 0.56 * check - 0.53 * recoil)
     );
     const chest = this.torso.quaternion;
-    if (grab) chest.slerp(this.q.setFromEuler(this.angle.set(...reach.chest, 'YXZ')), grab);
+    // The board is already banked in a carve. Unload some of the lean
+    // as the shoulder rotates to keep the rider over the bindings.
+    const lean = edge * (0.26 - 0.18 * thrust) + 0.66 * check + 0.29 * recoil + 0.58 * skid;
+    chest.premultiply(this.q.setFromAxisAngle(this.axis.set(0, 0, 1), -lean));
+    if (drag) chest.slerp(this.attitude(stance, edge * (edge > 0 ? 0.83 : 0.61), 1.88, -0.24), drag);
+    if (fold) {
+      const twist = toes ? 1.97 : 2.35;
+      chest.slerp(this.attitude(stance, toes ? 0.94 : -0.37, twist, toes ? 0.02 : -0.23), fold);
+    }
+    if (grab) chest.slerp(this.attitude(departure, ...reach.chest), grab);
     this.head.position.set(0, 0.61, 0.025).applyQuaternion(chest).add(hip);
     this.head.rotation.set(
-      0.092 + tuck * 0.21 + wipe * 0.48 + flip * 0.72 + 0.14 * preload - 0.08 * impact,
-      2.81 - 0.43 * edge + 0.04 * Math.sin(time * 1.8) - 0.33 * check - 1.18 * grind,
-      edge * 0.18 - 0.17 * check - 0.27 * recoil,
+      0.092 + tuck * 0.21 + wipe * 0.4 + flip * 0.72 + 0.14 * preload - 0.08 * impact,
+      facing(2.81 - 0.43 * edge + 0.04 * Math.sin(time * 1.8) - 0.62 * check - 1.18 * grind, stance),
+      stance * (edge * 0.18 - 0.17 * check - 0.11 * recoil - 0.17 * skid),
       'YXZ'
     );
-    if (grab) this.head.quaternion.slerp(this.q.setFromEuler(this.angle.set(...reach.gaze, 'YXZ')), grab);
+    if (fold) this.head.quaternion.slerp(this.attitude(stance, toes ? 0.43 : 0.12, 2.57, -0.13), fold);
+    if (grab) this.head.quaternion.slerp(this.attitude(departure, ...reach.gaze), grab);
 
     for (const { side, ankle, thigh, shin, sleeve, wrist } of this.limbs) {
       this.a
@@ -876,10 +938,12 @@ export class Boarder {
         .applyQuaternion(this.hips.quaternion)
         .add(hip);
       this.b.copy(ankle);
-      this.bend.set(1, 0.09 + 0.25 * grab, -side * (0.37 + 0.28 * absorb + 0.11 * grab) - 0.155 * (1 - grab));
+      this.bend.set(1, 0.09 + 0.25 * grab, -side * (0.37 + 0.28 * absorb + 0.11 * grab) - 0.155 * stance * (1 - grab));
+      if (down) this.bend.lerp(this.axis.set(1, toes ? -0.132 : 1.3, -side * 0.78), down);
       this.solve(thigh, shin, 0.422);
 
-      const lead = side > 0;
+      const lead = side * departure > 0;
+      const forward = (1 + side * stance) * 0.5;
       this.a
         .set(side * 0.196, 0.39, 0.003)
         .applyQuaternion(chest)
@@ -888,43 +952,63 @@ export class Boarder {
       // pull close to the knees to reduce the moment of inertia in a flip.
       const spread = Math.abs(edge) * 0.196 + air * 0.135 + 0.13 * Math.max(load, brace);
       this.b.set(
-        0.13 + edge * 0.14 + Math.sin(time * 3.1 + side) * 0.04,
+        0.13 + edge * 0.14 + Math.sin(time * 3.1 + side) * 0.04 - forward * 0.37,
         -0.466 + spread * 0.91 + flex,
-        -side * (0.293 + spread) + tuck * 0.305 + preload * 0.22
+        -side * (0.293 + spread) + stance * (tuck * 0.305 + preload * 0.22)
       );
-      if (lead) this.b.x -= 0.37;
-      if (edge < 0) {
-        this.b.x -= edge * (lead ? -0.32 : 0.43);
-        if (lead) this.b.y -= edge * 0.1;
-      }
-      if (edge > 0 && lead) this.b.x -= edge * 0.26;
+      this.b.x -= edge * (edge < 0 ? 0.43 - 0.75 * forward : 0.26 * forward);
+      if (edge < 0) this.b.y -= edge * 0.1 * forward;
       this.bend.set(-1, -0.17, -side * 0.62);
-      if (grind) this.b.lerp(this.axis.set(0.05, -0.075 - edge * side * 0.32, -side * 0.568), grind);
+      if (grind) this.b.lerp(this.axis.set(0.05, -0.075 - edge * side * stance * 0.32, -side * 0.568), grind);
+      if (press) this.b.lerp(this.axis.set(-side * stance * 0.19, -0.09 - side * stance * 0.27, -side * 0.49), press);
+      if (bracing) this.b.lerp(this.axis.set(0.23, -0.25, -side * 0.34), bracing);
       if (thrust) {
-        if (side === -sideSign) {
-          this.b.lerp(this.axis.set(0.075 * sideSign, -0.163, side * 0.285), thrust);
-          this.bend.lerp(this.axis.set(sideSign, 0.42, -side * 0.65), thrust);
-        } else this.b.lerp(this.axis.set(-sideSign * 0.395, -0.145, -side * 0.35), thrust);
+        if (side * departure === -sideSign) {
+          const liftArm = 0.08 + 0.11 * Math.max(0, edge * sideSign);
+          this.b.lerp(this.axis.set(sideSign > 0 ? 0.54 : -0.48, liftArm, side * 0.12), thrust);
+          this.bend.lerp(this.axis.set(0.7 * sideSign, 0.28, -side * 0.79), thrust);
+        } else this.b.lerp(this.axis.set(-sideSign * 0.32, -0.21, -side * 0.37), thrust);
       }
-      if (impact) this.b.lerp(this.axis.set(-0.37 * recoil, 0.175 - side * recoil * 0.23, -side * 0.432), impact);
+      if (impact) this.b.lerp(this.axis.set(-0.24 * recoil, -0.095, -side * 0.47), impact);
+      if (tip) {
+        // Reach to the loaded edge. The free arm stays out for balance.
+        const inside = side === braceSide;
+        this.b.lerp(
+          this.axis.set(inside ? skid * 0.27 : 0.15, inside ? -0.38 : 0.08 - 0.24 * progress, -side * 0.46),
+          tip
+        );
+      }
       if (flip) this.b.lerp(this.axis.set(-0.02, -0.367, -side * 0.14), flip);
       const holding = lead === reach.lead ? grab : 0;
-      if (grab && !holding) this.b.lerp(this.axis.set(...reach.free), grab * (1 - flip * 0.8));
+      if (grab && !holding) this.b.lerp(this.target(reach.free, departure), grab * (1 - flip * 0.8));
       this.b.add(this.a);
+      const support = side === braceSide ? reachOut : 0;
+      if (support) {
+        // Bring the palm in toward the binding as the hips rise.
+        const x = toes ? 1.13 - 0.3 * recover : -1.165 + 0.33 * recover;
+        this.b.lerp(this.axis.set(x, 0.008 + incline * x - lift + 0.045 * (1 - support), -side * 0.47), support);
+        this.bend.lerp(this.axis.set(toes ? -0.55 : 0.14, -0.38, -side * 0.81), support);
+      }
+      const tracing = edge * side * stance < 0 ? drag : 0;
+      if (tracing) {
+        // The inside glove follows the snow plane beneath the tipped deck.
+        this.b.lerp(this.axis.set(edge * 0.89, 0.191, -side * 0.33), tracing);
+        this.bend.lerp(this.axis.set(0.9 * edge, 0, -side * 0.54), tracing);
+      }
       if (holding) {
-        this.b.lerp(this.axis.set(...reach.hand), holding);
-        this.bend.lerp(this.axis.set(...reach.elbow), holding);
+        this.b.lerp(this.target(reach.hand, departure), holding);
+        this.bend.lerp(this.target(reach.elbow, departure), holding);
         // Sweep the elbow around the outside of the knee while crossing
         // from the heel side to the toe side of the board.
         if (reach === reaches.indy) {
           const arc = holding * (1 - holding);
           this.b.x += 0.99 * arc;
-          this.bend.x += 1.92 * arc;
-          this.bend.z -= 1.6 * arc;
+          this.bend.x += 1.4 * arc;
+          this.bend.z -= (3 - 1.3 * stance * departure) * arc * departure;
         }
       }
-      if (wipe) this.b.lerp(this.axis.set(-0.42, 0.13, -side * 0.422), wipe);
-      this.solve(sleeve, wrist, 0.303, holding * 0.124);
+      if (wipe) this.b.lerp(this.axis.set(lead ? -0.45 : 0.48, lead ? 0.29 : 0.4, -side * 0.48), wipe);
+      this.solve(sleeve, wrist, 0.303, (holding + tracing + support) * 0.124);
     }
   }
 }

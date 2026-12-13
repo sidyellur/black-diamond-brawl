@@ -26,8 +26,9 @@ try {
     const a = new window.audioTest.RaceAudio();
     a.unlock();
     await a.ready();
-    a.snow(1, 1, false, false, false, false, false);
-    a.impact('check', 0.9, -1);
+    a.snow(1, 0, false, false, false, false, false, 1);
+    a.impact('check', 0.9, -1, true);
+    a.impact('slam', 0.9, -1);
     window.mixer = a;
   });
   await page.waitForFunction(() => window.mixer.rideLevel > 0.5, null, { timeout: 5000 });
@@ -63,7 +64,7 @@ try {
       ctx;
     window.AudioContext = class extends OfflineAudioContext {
       constructor() {
-        super(2, 12 * rate, rate);
+        super(2, 18 * rate, rate);
         ctx = this;
       }
       get state() {
@@ -106,6 +107,20 @@ try {
     a.impact('brush', 0.3, 1);
     clock = 11.5;
     a.impact('takeoff', 0.7, 0);
+    clock = 12;
+    a.impact('check', 0.25, -0.7);
+    clock = 12.5;
+    a.impact('check', 0.58, -0.7);
+    clock = 13.5;
+    a.impact('check', 1, -0.7, true);
+    clock = 14.5;
+    a.impact('slam', 1, 0.8);
+    clock = 15.25;
+    a.impact('slam', 0.25, 0.8);
+    clock = 16;
+    a.snow(0.55, 0, false, false, false, false, false, -0.7);
+    clock = 17;
+    a.snow(0.55, 0, false, false, false, false, false, 0.7);
     const audio = await ctx.startRendering();
     const stats = (start, end) => {
       const result = { peak: 0, high: 0, left: 0, right: 0, sum: 0 };
@@ -125,11 +140,18 @@ try {
     };
     return [
       ...Array.from({ length: 9 }, (_, i) => stats(i + 0.55, i + 0.98)),
-      ...Array.from({ length: 6 }, (_, i) => stats(9 + i * 0.5, 9.4 + i * 0.5))
+      ...Array.from({ length: 6 }, (_, i) => stats(9 + i * 0.5, 9.4 + i * 0.5)),
+      ...[12, 12.5, 13.5, 14.5, 15.25].map((t) => stats(t, t + 0.4)),
+      ...[16, 17].map((t) => stats(t + 0.55, t + 0.98)),
+      // Sliding on snow lasts longer than staying upright and regaining an edge.
+      ...[12.5, 14.5].map((t) => stats(t + 0.16, t + 0.3))
     ];
   });
-  const [slow, fast, left, right, powder, brake, air, rail, idle, soft, hard, checkL, checkR, brush, lift] =
-    levels;
+  const [
+    slow, fast, left, right, powder, brake, air, rail, idle,
+    soft, hard, checkL, checkR, brush, lift,
+    glance, slip, knockdown, slam, far, skidL, skidR, slipTail, fallTail
+  ] = levels;
   if (process.argv.includes('--verbose')) console.table(levels);
   assert.ok(
     levels.every((s) => s.peak < 1 && (s === idle || s.sum > 1e-7)),
@@ -147,7 +169,12 @@ try {
     brush.sum < checkR.sum * 0.45 && lift.sum < hard.sum,
     'light contact and pop stay below major impacts'
   );
-  console.log('PASS Summit snow, edge direction, braking, powder, air, silence, landing load and body contact.');
+  assert.ok(slip.sum > glance.sum * 2 && knockdown.sum > slip.sum, 'contact weight follows the impulse');
+  assert.ok(fallTail.sum > slipTail.sum * 2, 'a fall trails off into a longer snow scrape');
+  assert.ok(slam.sum > far.sum * 2 && slam.right > slam.left * 3, 'snow impact follows the sliding rider');
+  assert.ok(skidL.sum > slow.sum * 3 && skidR.sum > slow.sum * 3, 'low-speed skids still scrape');
+  assert.ok(skidL.left > skidL.right * 1.5 && skidR.right > skidR.left * 1.5, 'scrape follows the skid');
+  console.log('PASS Summit snow, turns, braking, powder, air, silence, landing load, contact and knockdown skids.');
 } finally {
   await browser.close();
 }

@@ -1,17 +1,11 @@
 import { FEEL } from '../config';
 
-/**
- * The output stage: three buses into a master gain, a compressor, and a soft
- * clipper. Effects stacked on top of each other (a hit, a knockout and the
- * music landing on the same frame) are tamed by the compressor first; the
- * clipper then guarantees nothing reaches full scale, so a phone speaker is
- * never driven into hard digital clipping.
- */
+/** Wind, board and effect sounds share a compressor and soft clipper.
+ * A burst of simultaneous impacts stays below full scale. */
 export interface MasterChain {
   master: GainNode;
   ride: GainNode;
   sfx: GainNode;
-  music: GainNode;
 }
 
 const CLIP_CEILING = 0.97;
@@ -34,8 +28,6 @@ export function buildMasterChain(ctx: BaseAudioContext, masterLevel: number = FE
   ride.gain.value = FEEL.WIND_GAIN;
   const sfx = ctx.createGain();
   sfx.gain.value = 1;
-  const music = ctx.createGain();
-  music.gain.value = FEEL.MUSIC_GAIN;
   const compressor = ctx.createDynamicsCompressor();
   compressor.threshold.value = -16;
   compressor.knee.value = 10;
@@ -45,7 +37,7 @@ export function buildMasterChain(ctx: BaseAudioContext, masterLevel: number = FE
   const clip = ctx.createWaveShaper();
   clip.curve = softClipCurve();
   clip.oversample = '2x';
-  ride.connect(master); sfx.connect(master); music.connect(master);
+  ride.connect(master); sfx.connect(master);
   master.connect(compressor); compressor.connect(clip); clip.connect(ctx.destination);
-  return { master, ride, sfx, music };
+  return { master, ride, sfx };
 }
