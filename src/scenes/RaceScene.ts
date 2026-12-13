@@ -386,8 +386,6 @@ export class RaceScene extends Phaser.Scene {
       restart: () => this.scene.restart({ ...retryRace(this.options), practiceLesson: this.practiceLesson }),
       menu: () => this.scene.start('TitleScene'),
       mute: () => this.audio.toggle(),
-      music: () => this.audio.toggleMusic(),
-      musicOn: this.audio.isMusicOn,
       control: (action, down, source) => this.playerInput.setAction(action, down, source)
     });
     this.hud.setMuted(this.audio.isMuted);
@@ -435,7 +433,6 @@ export class RaceScene extends Phaser.Scene {
       this.game.events.off(APP_ACTIVE, foreground);
       setViewGrade(0);
       this.playerInput.destroy();
-      this.audio.stopMusic();
       this.audio.ride(0);
     });
   }
@@ -449,13 +446,12 @@ export class RaceScene extends Phaser.Scene {
     this.paused = paused;
     this.fixedClock.discardPending();
     this.hud.setPaused(paused);
-    if (paused) { this.audio.stopMusic(); this.audio.cutEffects(); this.audio.ride(0); }
+    if (paused) { this.audio.cutEffects(); this.audio.ride(0); }
     this.playerInput.setEnabled(!paused && this.countdownMs === 0);
     if (!paused) {
       this.previousUpdateAt = performance.now();
       this.resumePending = true;
       this.audio.unlock();
-      if (this.countdownMs === 0) this.audio.startMusic();
     }
   }
 
@@ -488,7 +484,6 @@ export class RaceScene extends Phaser.Scene {
         this.hud.setTaunt(null);
         this.hud.showMessage('DROP IN!', UI.accentGood);
         this.audio.play('go');
-        this.audio.startMusic();
       }
       delta = 0;
     }
@@ -876,7 +871,6 @@ export class RaceScene extends Phaser.Scene {
       for (const cue of cues) {
         this.frameCues.push(cue);
         this.audio.play(CUE_SOUND[cue.kind], { intensity: CUE_LEVEL[cue.kind], delayMs: cue.kind === 'snowball' ? SNOWBALL_FLIGHT_MS : 0 });
-        if (cue.kind === 'knockdown' || cue.kind === 'treeKnockout') this.audio.duck(900);
       }
     }
     if (this.combat.events.length) this.simulationHitStopMs = Math.max(this.simulationHitStopMs, 50);
@@ -1036,10 +1030,9 @@ export class RaceScene extends Phaser.Scene {
     });
   }
 
-  /** Feel: music layers, the Flow-step blip and the boost start/end sounds. Reads state, writes none of it. */
+  /** The Flow-step blip and the boost start/end sounds. Reads state, writes none of it. */
   private routeFeel(): void {
     const chain = this.scoreTracker.chain;
-    this.audio.setFlow(chain);
     if (chain > this.feelChain && chain >= 2) this.audio.play('flowStep', { step: chain });
     this.feelChain = chain;
     if (this.boost.active !== this.feelBoostActive) {
@@ -1343,13 +1336,11 @@ export class RaceScene extends Phaser.Scene {
       this.juice.impact(x, y, 1);
       this.juice.crashBeat(x, y, false);
       this.audio.play('wipeout');
-      this.audio.duck(1400);
     } else if (this.player.heavyCrashing && this.player.treeCrashSerial > this.prevTreeCrashes) {
       // Tree, first strike: the strongest non-fatal impact, recoverable once.
       this.juice.impact(x, y, 0.85);
       this.juice.crashBeat(x, y, true);
       this.audio.play('treeCrash');
-      this.audio.duck(1100);
       this.hud.showMessage('TREE HIT · LAST CHANCE', UI.accentBad);
     } else if (this.player.tumbling && !this.prevTumbling) {
       // Rock: a hard knockdown, recoverable.

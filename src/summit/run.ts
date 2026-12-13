@@ -1,4 +1,5 @@
 import { Contact, shoulderCheck, brushes } from './Contact';
+import { Butter } from './Butter';
 import { takeoff, launch, advanceFlight, canBrace, land, type Landing } from './Flight';
 import { Freestyle } from './Freestyle';
 import { Carving } from './Carving';
@@ -7,6 +8,7 @@ import { center, clamp, gates, grade, hazardsFor, height, LENGTH, lips, smooth }
 import { steerRival, rivalForce, checkTarget, windup } from './Rivals';
 import { RIVALS } from '../progression/cup';
 import type { SoundKind } from '../audio/effects';
+import type { ContactSound } from '../audio/SnowAudio';
 
 export const STEP = 1 / 120;
 export interface Command {
@@ -31,7 +33,8 @@ export type Cue = {
   hint?: string;
   points?: number;
   hit?: boolean;
-  impact?: 'check' | 'landing' | 'brush' | 'takeoff';
+  impact?: ContactSound;
+  knockdown?: boolean;
   power?: number;
   pan?: number;
 };
@@ -49,7 +52,10 @@ export class Racer {
   tuck = 0;
   load = 0;
   braking = false;
+  braceLoad = 0;
   readonly contact = new Contact();
+  readonly butter = new Butter();
+  switch = false;
   freestyle = new Freestyle();
   air = 0;
   braceAt = 0;
@@ -78,8 +84,8 @@ export class Racer {
   swingSide = 1;
   constructor(readonly id: number) {
     this.reserve = [0, 0.3, 0.7, 0.1, 1][id];
-    this.d = [0, 4, 0.8, 7, 6][id];
-    this.x = [0, -3.3, 1.6, 6.6, -7][id];
+    this.d = [0, 4, 0.28, 7, 6][id];
+    this.x = [0, -3.3, 1.12, 6.6, -7][id];
     this.y = height(this.x, this.d);
   }
   get name() {
@@ -108,6 +114,11 @@ export class SummitRun {
   gateCount = 0;
   grabs = 0;
   checks = 0;
+  knockdowns = 0;
+  saves = 0;
+  lastCheck = -10;
+  checkedId = 0;
+  lastPower = 0;
   topSpeed = 0;
   readonly events: Cue[] = [];
   stomps = 0;
@@ -165,6 +176,7 @@ export class SummitRun {
     p.spinDir = 0;
     p.grab = false;
     p.brace = false;
+    p.butter.cancel();
     if (!p.id) {
       this.combo = 0;
       this.safe = 4;
@@ -191,24 +203,25 @@ export class SummitRun {
       this.events.push({ sound: 'land', ...effect, text: 'Edge catch', hint: 'Start the rotation earlier' });
       return;
     }
+    if (show.switches) r.switch = !r.switch;
     if (r.brace) this.stomps++;
     if (quality === 'perfect') this.perfects++;
     if (r.grab) this.grabs++;
     for (const hold of show.holds) this.grabTypes.add(hold);
-    if (show.turns) this.spins++;
-    if (show.flipped) this.flips++;
     const trick = show.shortName;
-    if (r.flight < 1 && r.grab && !this.freshOllie) {
+    if (r.flight < 1 && show.moves && !this.freshOllie) {
       this.score += 25;
       this.events.push({
         sound: 'land',
         ...effect,
-        text: 'Repeat grab',
+        text: show.switches ? 'Repeat 180°' : 'Repeat grab',
         points: 25,
         hint: 'Take a gate, rail or ramp'
       });
       return;
     }
+    if (show.turns) this.spins++;
+    if (show.flipped) this.flips++;
     if (!show.moves && !r.brace) {
       this.events.push({
         sound: 'land',
@@ -220,7 +233,7 @@ export class SummitRun {
     }
     const flat = r.flight < 1;
     if (flat) this.freshOllie = false;
-    const bonus = (r.extraPop ? 150 : 0) + (quality === 'perfect' ? 350 : r.brace ? 200 : 0);
+    const bonus = (r.extraPop ? 225 : 0) + (quality === 'perfect' ? 540 : r.brace ? 260 : 0);
     const label =
       quality === 'perfect'
         ? 'Perfect landing'
@@ -231,7 +244,7 @@ export class SummitRun {
             : 'Landed';
     const event = this.reward(
       trick || label,
-      flat ? 160 : show.points + bonus,
+      flat ? (show.switches && r.grab ? 280 : 160) : show.points + bonus,
       flat ? 8 : (show.turns || show.flipped ? 27 : r.grab ? 16 : 0) + (r.brace ? 9 : 0),
       'trickLand'
     );
@@ -274,12 +287,17 @@ export class SummitRun {
     r.tuck = damp(r.tuck, tuck ? 1 : 0, 5.2);
     const snow = smooth(9, 13, Math.abs(u));
     r.powder = snow > 0.22 && !r.air;
-    r.edge = damp(r.edge, steer, r.air ? 3 : 8 - snow * 3);
+    if (human) {
+      const trick = r.butter.step(r, input, STEP);
+      if (trick) this.reward(trick, trick === 'Tail press' ? 110 : 220, 5, 'trickLand');
+    }
+    const response = (r.switch ? 0.9 : 1) * (1 - r.butter.press * 0.5);
+    r.edge = damp(r.edge, steer, r.air ? 3 : (8 - snow * 3) * response);
     const cross = (center(d0 + 1) - center(d0 - 1)) * 0.5;
     const bank = Math.sign(u) * smooth(10.8, 14.5, Math.abs(u));
     const lateral = clamp(steer * 0.54 + cross - bank * 0.95, -0.72, 0.72);
     // On release the edge unloads over ~0.2s. Air keeps launch momentum.
-    if (!r.stun && !r.air && !r.grind) r.vx = damp(r.vx, v * lateral, 6 - 2.2 * snow);
+    if (!r.stun && !r.air && !r.grind) r.vx = damp(r.vx, v * lateral, (6 - 2.2 * snow) * response);
     if (r.air) r.vx = damp(r.vx, v * lateral, 0.72);
     const slope = grade(d0);
     const pace = human ? 1 : [1, 0.998, 1.018, 0.975, 1.015][r.id];
@@ -290,7 +308,7 @@ export class SummitRun {
       drag -
       (r.air || r.grind ? 0 : scrub) +
       (human ? (this.boosting ? 4.85 : 0) + this.draft * 0.85 : rivalForce(this, r, STEP));
-    r.speed = clamp(v + STEP * force, brake ? 5 : Math.min(8, v + STEP * 1.4), 31);
+    r.speed = clamp(r.speed + STEP * force, brake ? 5 : Math.min(8, v + STEP * 1.4), 31);
     r.x += r.vx * STEP;
     r.d += STEP * Math.sqrt(Math.max(r.speed * r.speed * 0.6, r.speed * r.speed - r.vx * r.vx));
     const mid = center(r.d);
@@ -301,6 +319,7 @@ export class SummitRun {
     if (human) {
       const rail = stepRail(r, d0, input.steer, input.jump);
       if (rail) {
+        r.butter.cancel();
         this.carving.step(r, STEP, true);
         if (rail === 'lock') {
           this.threat = null;
@@ -335,6 +354,7 @@ export class SummitRun {
     if (!r.air) {
       const { kicker, pop } = takeoff(r, d0, human && input.jump);
       if ((pop || kicker) && !r.stun) {
+        r.butter.cancel();
         if (human && kicker) this.freshOllie = true;
         r.freestyle = new Freestyle();
         launch(r, kicker, pop);
@@ -377,7 +397,7 @@ export class SummitRun {
       }
     }
     if (human) {
-      const charge = this.carving.step(r, STEP, input.brake);
+      const charge = this.carving.step(r, STEP, input.brake || !!r.butter.elapsed);
       if (charge) {
         this.meter = Math.min(100, this.meter + charge);
         this.events.push({ sound: 'carveLink' });
@@ -390,7 +410,7 @@ export class SummitRun {
           this.freshOllie = true;
           if (this.carving.gate(r.x - g.x)) {
             this.carvedGates++;
-            this.reward('Carved gate', 230, 17, 'pickupWax');
+            this.reward('Carved gate', 300, 17, 'pickupWax');
           } else this.reward('Gate ' + this.gateCount, 150, 12, 'pickupWax');
         }
       }
@@ -417,7 +437,11 @@ export class SummitRun {
         p.cooldown = 1.1;
         const counter = r === this.threat;
         const impact = shoulderCheck(p, r, counter);
+        this.lastCheck = this.time;
+        this.lastPower = impact.power;
+        this.checkedId = r.id;
         this.checks++;
+        if (impact.knockdown) this.knockdowns++;
         if (counter) this.counters++;
         const event = this.reward(
           impact.label,
@@ -426,9 +450,10 @@ export class SummitRun {
           counter ? 'counter' : 'shove'
         );
         event.impact = 'check';
+        event.knockdown = impact.knockdown;
         event.power = impact.power;
         event.pan = impact.side * 0.7;
-        event.hint = r.name + (counter ? '  ·  Countered' : '');
+        event.hint = r.name + (impact.knockdown ? '  ·  Caught an edge' : '');
       } else if (!input.jump) {
         // Missing a check throws the rider off balance briefly. A deliberate
         // counter always has a longer warning than this recovery.
@@ -458,7 +483,8 @@ export class SummitRun {
     this.draft = damp(this.draft, slip ? 1 : 0, 4);
     this.meter = clamp(this.meter + STEP * (this.boosting ? -36 : this.draft * 8), 0, 100);
     for (const r of this.racers) if (!r.finish) this.move(r, input);
-    const brush = brushes(this, STEP);
+    const brush = brushes(this, STEP, input.steer);
+    p.braceLoad = damp(p.braceLoad, p.contact.bracing ? 1 : 0, p.contact.bracing ? 19 : 9);
     if (brush) this.events.push({ sound: 'land', impact: 'brush', power: brush, pan: -p.contact.kick });
     if (p.d >= (this.splits.length + 1) * 1200) this.splits.push(this.time);
     this.topSpeed = Math.max(this.topSpeed, p.speed);
@@ -472,23 +498,34 @@ export class SummitRun {
       const r = this.threat;
       if (r.stun || r.finish || r.immune) {
         this.threat = null;
+        p.contact.clearBrace();
         this.safe = 3;
       } else if (!this.warning) {
         if (!p.air && !p.stun && !r.air && this.target === r && r.contact.inRange >= 0.26) {
           const impact = shoulderCheck(r, p, false);
-          this.combo = 0;
-          this.meter = Math.max(0, this.meter - 10);
-          this.events.push({
-            sound: 'takeHit',
-            hit: true,
-            text: 'Body check',
-            hint: r.name,
-            impact: 'check',
+          p.butter.cancel();
+          const contact = {
+            impact: 'check' as const,
+            knockdown: impact.knockdown,
             power: impact.power,
             pan: -impact.side * 0.7
-          });
+          };
+          if (impact.braced) {
+            this.saves++;
+            const event = this.reward('Held line', 80, 4, 'evade');
+            Object.assign(event, contact, { hint: 'Braced against ' + r.name });
+          } else {
+            this.combo = 0;
+            this.meter = Math.max(0, this.meter - 10);
+            this.events.push({
+              ...contact, sound: 'takeHit', hit: true,
+              text: impact.knockdown ? 'Caught an edge' : 'Body check',
+              hint: r.name
+            });
+          }
         } else if (!p.stun) this.reward('Evade', 100, 5, 'evade');
         this.threat = null;
+        p.contact.clearBrace();
         this.safe = 4;
       }
     }

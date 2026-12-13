@@ -3,14 +3,12 @@
  *
  *  A. A complete natural race (the production RaceScene.simulate, driven by the
  *     natural race driver) ends in identical state with effects on, with
- *     prefers-reduced-motion, and with sound and music switched off.
+ *     prefers-reduced-motion, and with sound switched off.
  *  B. The real RaceScene.update clock path: a scripted knockout, played through
  *     real frames with ragged timing, runs the slow-motion beat in the default
  *     context and none under reduced motion, and both reach the exact same
  *     simulation state at the same simulation step.
- *  C. Audio state: music starts on DROP IN, stops on pause, returns on resume,
- *     the music toggle silences only music, and both preferences survive a
- *     reload; backgrounding stops everything and nothing resumes by itself.
+ *  C. Board sound follows the race, pause, mute, reload and background state.
  *  D. The Sound Check screen opens at ?soundcheck=1 and every button plays.
  */
 import assert from 'node:assert/strict';
@@ -47,9 +45,9 @@ try {
   for (const [name, options, init] of [
     ['effects on', {}, undefined],
     ['reduced motion', { reducedMotion: 'reduce' }, undefined],
-    ['sound and music off', {}, () => { localStorage.setItem('bdb-muted', '1'); localStorage.setItem('bdb-music', '0'); }]
+    ['sound off', {}, () => { localStorage.setItem('bdb-muted', '1'); }]
   ]) {
-    const { context, page } = await open('/?seed=202', options, init);
+    const { context, page } = await open('/?classic=1&seed=202', options, init);
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => window.__game.scene.isActive('RaceScene'));
     await page.keyboard.press('KeyP');
@@ -71,11 +69,11 @@ try {
     await context.close();
   }
   check('natural race identical with effects on and with reduced motion', results['reduced motion'], results['effects on']);
-  check('natural race identical with sound and music off', results['sound and music off'], results['effects on']);
+  check('natural race identical with sound off', results['sound off'], results['effects on']);
 
   // ---- B. real update loop with a scripted knockout ---------------------------
   const scripted = async (options) => {
-    const { context, page } = await open('/?seed=202', options);
+    const { context, page } = await open('/?classic=1&seed=202', options);
     await dropIn(page);
     const out = await page.evaluate(() => new Promise(resolve => {
       const game = window.__game;
@@ -139,51 +137,32 @@ try {
 
   // ---- C. audio state ----------------------------------------------------------
   {
-    const { context, page } = await open('/?seed=202');
-    const audio = () => page.evaluate(() => { const a = window.__game.scene.getScene('RaceScene').audio; return { running: a.isRunning, music: a.musicPlaying, musicOn: a.isMusicOn, muted: a.isMuted }; });
+    const { context, page } = await open('/?classic=1&seed=202');
+    const audio = () => page.evaluate(() => {
+      const a = window.__game.scene.getScene('RaceScene').audio;
+      return { running: a.isRunning, ride: a.rideLevel, muted: a.isMuted, hasMusic: 'startMusic' in a };
+    });
     await dropIn(page);
-    await page.waitForFunction(() => window.__game.scene.getScene('RaceScene').audio.musicPlaying, null, { timeout: 15000 });
-    check('music plays once the race is on', (await audio()).music);
+    await page.waitForFunction(() => window.__game.scene.getScene('RaceScene').audio.rideLevel > 0);
+    check('wind and board are active without a soundtrack', (await audio()).running && !(await audio()).hasMusic);
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => window.__game.scene.getScene('RaceScene').paused);
-    check('music stops when paused', !(await audio()).music);
-    // Music toggle button in the pause menu: game coordinates (480, 418).
-    const click = async (x, y) => {
-      const box = await page.locator('canvas').boundingBox();
-      await page.mouse.click(box.x + box.width * x / 960, box.y + box.height * y / 540);
-    };
-    await click(480, 418);
-    await page.waitForFunction(() => !window.__game.scene.getScene('RaceScene').audio.isMusicOn);
-    check('pause-menu music toggle turns music off and saves it', await page.evaluate(() => localStorage.getItem('bdb-music') === '0' && localStorage.getItem('bdb-muted') !== '1'));
+    check('pause stops riding noise', (await audio()).ride, 0);
     await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !window.__game.scene.getScene('RaceScene').paused);
-    await page.waitForTimeout(600);
-    const resumed = await audio();
-    check('resuming with music off keeps music silent and the mixer running', !resumed.music && resumed.running && !resumed.muted);
+    await page.waitForFunction(() => window.__game.scene.getScene('RaceScene').audio.rideLevel > 0);
+    check('resume restores the ride mix', !(await audio()).muted);
+    await page.keyboard.press('KeyM');
+    await page.waitForFunction(() => window.__game.scene.getScene('RaceScene').audio.isMuted);
+    check('mute saves the effects preference', await page.evaluate(() => localStorage.getItem('bdb-muted') === '1'));
     await page.reload({ waitUntil: 'networkidle' });
     await page.waitForFunction(() => window.__game?.scene.isActive('TitleScene'));
     await dropIn(page);
-    await page.waitForTimeout(800);
-    const reloaded = await audio();
-    check('music preference survives a reload (still off)', !reloaded.musicOn && !reloaded.music);
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(() => window.__game.scene.getScene('RaceScene').paused);
-    await click(480, 418);
-    await page.waitForFunction(() => window.__game.scene.getScene('RaceScene').audio.isMusicOn);
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(() => window.__game.scene.getScene('RaceScene').audio.musicPlaying, null, { timeout: 15000 });
-    check('music back on resumes the loop', (await audio()).music);
+    check('mute survives a reload', (await audio()).muted);
     await page.keyboard.press('KeyM');
-    await page.waitForFunction(() => window.__game.scene.getScene('RaceScene').audio.isMuted);
-    await page.waitForTimeout(400);
-    check('mute silences the music too', !(await audio()).music);
-    await page.keyboard.press('KeyM');
-    // Backgrounding: nothing plays, nothing restarts on its own.
+    await page.waitForFunction(() => !window.__game.scene.getScene('RaceScene').audio.isMuted);
     await page.evaluate(() => window.__game.events.emit('hidden'));
     await page.waitForFunction(() => window.__game.scene.getScene('RaceScene').paused);
-    await page.waitForTimeout(300);
-    const hidden = await audio();
-    check('music is not playing while hidden/paused', !hidden.music);
+    check('backgrounding silences riding audio', (await audio()).ride, 0);
     await context.close();
   }
 
@@ -212,7 +191,7 @@ try {
       const px = box.x + box.width * x / 960, py = box.y + box.height * y / 540;
       if (touch) await page.touchscreen.tap(px, py); else await page.mouse.click(px, py);
     };
-    const audio = () => page.evaluate(() => { const a = window.__game.scene.getScene('SoundCheckScene').audio; return { played: a.soundsPlayed, last: a.lastSound, running: a.isRunning, music: a.musicPlaying, level: a.musicLevel }; });
+    const audio = () => page.evaluate(() => { const a = window.__game.scene.getScene('SoundCheckScene').audio; return { played: a.soundsPlayed, last: a.lastSound, running: a.isRunning }; });
     await at(88, 87); // first button: HIT
     await page.waitForFunction(() => window.__game.scene.getScene('SoundCheckScene').audio.soundsPlayed >= 1, null, { timeout: 10000 });
     check(`Sound Check (${label}): the first tap unlocks audio and plays HIT`, (await audio()).last === 'hit' && (await audio()).running);
@@ -224,12 +203,7 @@ try {
     }
     const after = await audio();
     check(`Sound Check (${label}): every button plays its sound (${after.played - before} of ${kinds.length - 1})`, after.played - before === kinds.length - 1);
-    await at(100, 440); // MUSIC PLAY
-    await page.waitForFunction(() => window.__game.scene.getScene('SoundCheckScene').audio.musicPlaying, null, { timeout: 10000 });
-    await at(532, 440); // flow +
-    check(`Sound Check (${label}): music plays and the Flow stepper changes its layer`, (await audio()).music && (await audio()).level === 1);
-    await at(100, 440); // MUSIC STOP
-    await page.waitForFunction(() => !window.__game.scene.getScene('SoundCheckScene').audio.musicPlaying);
+    check('the sound lab has no music renderer', await page.evaluate(() => !('renderMusic' in window.__audioLab)));
     await context.close();
   }
 

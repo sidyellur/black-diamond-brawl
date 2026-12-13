@@ -42,7 +42,7 @@ export class Highlights {
                 : event.sound === 'nearMiss'
                   ? 900
                   : 0;
-      const value = weight + (event.points ?? 0);
+      const value = (event.knockdown && event.points ? 2960 : weight) + (event.points ?? 0);
       if (!weight || value < this.value) continue;
       this.title = event.text ?? 'Best moment';
       this.value = value;

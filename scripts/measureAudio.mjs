@@ -1,13 +1,12 @@
 /**
  * Objective audio measurements. Loads the built game at ?soundcheck=1 in
- * headless Chromium, renders every sound effect, the music at each Flow level
+ * headless Chromium, renders every sound effect
  * and the speed/surface layers with OfflineAudioContext (the exact recipes and
  * output stage the game uses), and measures them. Neither the agent that wrote
  * this nor CI can hear the result, so these numbers are the safety net:
  *
  *   per effect  silent, clipping, too long/short, too little energy above
  *               300 Hz (phone speakers), or near-identical to another effect
- *   music       30 s at each Flow level: no clipping, and levels measurably differ
  *   ride        80/100/120% speed are clearly different; powder and ice differ
  *
  * Usage: node scripts/measureAudio.mjs [--url=http://127.0.0.1:4173] [--out=DIR]
@@ -93,7 +92,7 @@ function analyse(x, { fingerprint = true } = {}) {
   let frames = 0;
   const hop = FRAME / 2;
   const from = Math.max(0, first - hop), to = Math.max(from + 1, last);
-  const stride = active > SR * 5 ? hop * 8 : hop; // music is long: sample every 8th frame
+  const stride = active > SR * 5 ? hop * 8 : hop; // downsample long clips
   for (let s = from; s < to; s += stride) { const p = frameSpectrum(x, s); for (let i = 0; i < p.length; i++) total[i] += p[i]; frames++; }
   let all = 0, above = 0, weighted = 0, above4k = 0;
   for (let i = 1; i < total.length; i++) {
@@ -156,7 +155,7 @@ try {
   const decode = b64 => new Float32Array(Buffer.from(b64, 'base64').buffer.slice(0));
   const render = async (fn, arg) => decode(await page.evaluate(async ([name, a]) => {
     const lab = window.__audioLab;
-    const data = name === 'sound' ? await lab.renderSound(a.kind, a.options) : name === 'music' ? await lab.renderMusic(a.level, a.seconds) : await lab.renderRide(a.state, a.seconds);
+    const data = name === 'sound' ? await lab.renderSound(a.kind, a.options) : await lab.renderRide(a.state, a.seconds);
     const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     return btoa(s);
@@ -188,25 +187,6 @@ try {
   }
   pairs.sort((p, q) => q.sim - p.sim);
 
-  const music = [];
-  for (let level = 0; level < 4; level++) {
-    const x = await render('music', { level, seconds: 30 });
-    writeFileSync(join(outDir, 'wav', `music-flow${level}.wav`), wav(x.subarray(0, SR * 30)));
-    music.push({ level, ...analyse(x) });
-  }
-  music.forEach(m => {
-    if (m.peak > 0.985) fail(`music flow ${m.level} clips (peak ${m.peak.toFixed(3)})`);
-    if (m.peak < 0.05) fail(`music flow ${m.level} is silent`);
-    if (m.above300 < MIN_ABOVE_300) fail(`music flow ${m.level} has only ${(m.above300 * 100).toFixed(0)}% above 300 Hz`);
-  });
-  for (let i = 1; i < music.length; i++) {
-    const sim = cosine(music[i - 1].fp, music[i].fp);
-    const rmsChange = Math.abs(music[i].rms / music[i - 1].rms - 1);
-    const centroidChange = Math.abs(music[i].centroid / music[i - 1].centroid - 1);
-    music[i].vsPrev = { sim, rmsChange, centroidChange };
-    if (!(rmsChange > 0.03 || centroidChange > 0.05) || sim > 0.995) fail(`music flow ${i} does not differ measurably from flow ${i - 1} (sim ${sim.toFixed(3)}, rms ${(rmsChange * 100).toFixed(1)}%, centroid ${(centroidChange * 100).toFixed(1)}%)`);
-  }
-
   const ride = {};
   for (const [name, state] of [
     ['80% snow', { speed01: 0.8, airborne: false, carving: true, boosting: false }],
@@ -233,8 +213,6 @@ try {
   const lines = [];
   lines.push('| sound | length s (max) | peak dBFS | RMS dBFS | >300 Hz | centroid Hz |', '|---|---|---|---|---|---|');
   for (const r of rows) lines.push(`| ${r.kind} | ${r.duration.toFixed(2)} (${r.maxS}) | ${db(r.peak)} | ${db(r.rms)} | ${(r.above300 * 100).toFixed(0)}% | ${Math.round(r.centroid)} |`);
-  lines.push('', '| music (30 s) | peak dBFS | RMS dBFS | >300 Hz | centroid Hz | similarity to previous | RMS change | centroid change |', '|---|---|---|---|---|---|---|---|');
-  for (const m of music) lines.push(`| flow ${m.level} | ${db(m.peak)} | ${db(m.rms)} | ${(m.above300 * 100).toFixed(0)}% | ${Math.round(m.centroid)} | ${m.vsPrev ? m.vsPrev.sim.toFixed(3) : '-'} | ${m.vsPrev ? (m.vsPrev.rmsChange * 100).toFixed(0) + '%' : '-'} | ${m.vsPrev ? (m.vsPrev.centroidChange * 100).toFixed(0) + '%' : '-'} |`);
   lines.push('', '| ride layer (steady) | RMS dBFS | centroid Hz | >300 Hz | >4 kHz |', '|---|---|---|---|---|');
   for (const [name, m] of Object.entries(ride)) lines.push(`| ${name} | ${db(m.rms)} | ${Math.round(m.centroid)} | ${(m.above300 * 100).toFixed(0)}% | ${(m.above4k * 100).toFixed(0)}% |`);
   lines.push('', 'Most similar effect pairs (1.0 = identical shape):', ...pairs.slice(0, 8).map(p => `- ${p.a} / ${p.b}: ${p.sim.toFixed(3)}`));
@@ -246,4 +224,4 @@ try {
   hosted?.server.close();
 }
 if (failures.length) { console.log(`\n${failures.length} audio check(s) failed`); process.exit(1); }
-console.log('\nPASS audio measurements: every effect audible, unclipped, within length, with phone-speaker energy, and distinct; music levels differ; ride layers follow speed and surface');
+console.log('\nPASS audio measurements: every effect audible, unclipped, within length, with phone-speaker energy, and distinct; ride layers follow speed and surface');

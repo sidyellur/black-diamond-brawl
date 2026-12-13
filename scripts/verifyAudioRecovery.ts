@@ -11,6 +11,7 @@ class Parameter {
   cancelScheduledValues() {}
 }
 class AudioNodeMock {
+  playbackRate = new Parameter();
   gain = new Parameter(); frequency = new Parameter(); Q = new Parameter(); detune = new Parameter();
   threshold = new Parameter(); knee = new Parameter(); ratio = new Parameter(); attack = new Parameter(); release = new Parameter();
   curve: unknown; oversample = 'none';
@@ -25,10 +26,10 @@ class AudioContextMock {
   static contexts: AudioContextMock[] = [];
   state = 'suspended'; currentTime = 0; sampleRate = 44100;
   destination = {}; gains: AudioNodeMock[] = []; sources: AudioNodeMock[] = [];
-  resumes = 0; suspends = 0; closes = 0; rejectResume = false;
+  resumes = 0; suspends = 0; closes = 0; rejectResume = false; buffers = 0;
   constructor() { AudioContextMock.contexts.push(this); }
   createGain() { const node = new AudioNodeMock(); this.gains.push(node); return node; }
-  createBuffer() { return { getChannelData: () => new Float32Array(8), duration: 1.5 }; }
+  createBuffer() { this.buffers++; return { getChannelData: () => new Float32Array(8), duration: 1.5 }; }
   createDynamicsCompressor() { return new AudioNodeMock(); }
   createWaveShaper() { return new AudioNodeMock(); }
   createBufferSource() { const node = new AudioNodeMock(); this.sources.push(node); return node; }
@@ -40,6 +41,12 @@ class AudioContextMock {
 }
 const previous = Object.getOwnPropertyDescriptor(globalThis, 'AudioContext');
 Object.defineProperty(globalThis, 'AudioContext', { configurable: true, value: AudioContextMock });
+const frames = new Map<number, FrameRequestCallback>();
+let nextId = 0;
+const oldRequest = globalThis.requestAnimationFrame;
+const oldCancel = globalThis.cancelAnimationFrame;
+globalThis.requestAnimationFrame = fn => { frames.set(++nextId, fn); return nextId; };
+globalThis.cancelAnimationFrame = id => { frames.delete(id); };
 const settle = async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); };
 try {
   const audio = new RaceAudio();
@@ -61,7 +68,7 @@ try {
   audio.setActive(false); await settle();
   assert.equal(context.state, 'suspended');
   assert.equal(context.gains[0].gain.value, 0, 'master is immediately silent on background');
-  assert.ok(context.gains.slice(4, 7).every(g => g.gain.value === 0), 'wind, board and edge cannot return from an old ride value');
+  assert.ok(audio.rideLevel === 0, 'wind, board and edge cannot return from an old ride value');
   assert.ok(effects.every(source => source.stops === 2), 'old hit effects are discarded before resume');
   audio.unlock(); await settle();
   assert.equal(context.resumes, 2, 'inactive gesture cannot resume audio');
@@ -83,56 +90,30 @@ try {
   audio.destroy(); audio.destroy(); await settle();
   assert.equal(replacement.closes, 1, 'destroy is idempotent');
 
-  // ---- Music ------------------------------------------------------------
-  const music = new RaceAudio();
-  music.unlock(); await settle();
-  const mc = AudioContextMock.contexts.at(-1)!;
-  const base = mc.sources.length;
-  music.startMusic();
-  assert.equal(music.musicPlaying, true, 'music starts on a running context');
-  music.ride(0.5);
-  const first = mc.sources.length - base;
-  assert.ok(first > 0 && first < 120, `music schedules only a short way ahead (${first} sources)`);
-  mc.currentTime = 600; music.ride(0.5);
-  assert.ok(mc.sources.length - base - first < 120, 'a stalled loop skips ahead instead of piling up notes');
-  const musicSources = mc.sources.slice(base);
-  music.setFlow(7); music.ride(0.5);
-  assert.equal(music.musicLevel, 2, 'flow chain 7 selects the lead level');
-  music.toggleMusic(); // music off
-  assert.equal(music.isMusicOn, false); assert.equal(music.musicPlaying, false);
-  assert.ok(musicSources.every(source => source.stops === 2), 'music off stops every pending note');
-  const afterOff = mc.sources.length;
-  music.ride(0.5); music.play('hit');
-  assert.ok(mc.sources.length > afterOff, 'effects still play with music off');
-  assert.equal(mc.gains[0].gain.value, FEEL.MASTER_GAIN, 'music off leaves the master up');
-  assert.equal(new RaceAudio().isMusicOn, false, 'the music preference persists');
-  music.toggleMusic(); music.ride(0.5);
-  assert.equal(music.musicPlaying, true, 'music back on resumes while the race wants it');
-  music.toggle(); // mute
-  music.ride(0.5);
-  assert.equal(music.musicPlaying, false, 'mute silences the music too');
-  music.toggle(); music.ride(0.5);
-  assert.equal(music.musicPlaying, true);
-  music.stopMusic();
-  assert.equal(music.musicPlaying, false, 'pause / result screen stops the music');
-  const stoppedAt = mc.sources.length;
-  music.ride(0.5);
-  assert.equal(mc.sources.length, stoppedAt, 'stopped music is not rescheduled by the frame loop');
-  music.startMusic(); music.ride(0.5);
-  const running = mc.sources.slice(stoppedAt);
-  music.setActive(false); await settle();
-  assert.equal(music.musicPlaying, false, 'background stops the music');
-  assert.ok(running.every(source => source.stops === 2), 'background discards queued notes');
-  music.setActive(true); music.unlock(); await settle(); music.ride(0.5);
-  assert.equal(music.musicPlaying, false, 'foreground never restarts music without the race asking');
-  music.startMusic(); music.ride(0.5);
-  assert.equal(music.musicPlaying, true, 'the race asks again on resume');
-  music.destroy();
+  // Riding uses a fixed number of continuous sources, even if the frame
+  // clock jumps. No instrument buffers or timed notes should be queued.
+  const ride = new RaceAudio();
+  ride.unlock(); await settle();
+  const rc = AudioContextMock.contexts.at(-1)!;
+  ride.ride(0.5);
+  const sources = rc.sources.length;
+  assert.ok(sources > 0 && !frames.size, 'wind and board start without any music prewarming');
+  for (const time of [0.25, 0.5, 10, 600]) {
+    rc.currentTime = time;
+    ride.ride(0.8);
+    assert.equal(rc.sources.length, sources, 'no background notes');
+  }
+  ride.play('hit');
+  assert.ok(rc.sources.length > sources, 'effects still play');
+  ride.destroy();
 
   const racing = new RaceAudio(); racing.unlock(); racing.setActive(false); await settle();
+  assert.equal(frames.size, 0, 'no audio callbacks pending');
   assert.equal(AudioContextMock.contexts.at(-1)!.state, 'suspended', 'in-flight resume cannot reopen background audio');
   racing.destroy();
-  console.log('PASS audio recovery (with music): gesture-only creation, interrupted/suspended/closed contexts, immediate background silence, no stale effects, explicit gesture recovery, mute, rejected resume, teardown and in-flight resume race');
+  console.log('PASS effects-only audio recovery: gesture-only creation, interrupted/suspended/closed contexts, immediate background silence, no stale effects, explicit gesture recovery, mute, rejected resume, teardown and in-flight resume race');
 } finally {
+  if (oldRequest) globalThis.requestAnimationFrame = oldRequest; else Reflect.deleteProperty(globalThis, 'requestAnimationFrame');
+  if (oldCancel) globalThis.cancelAnimationFrame = oldCancel; else Reflect.deleteProperty(globalThis, 'cancelAnimationFrame');
   if (previous) Object.defineProperty(globalThis, 'AudioContext', previous); else Reflect.deleteProperty(globalThis, 'AudioContext');
 }

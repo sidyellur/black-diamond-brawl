@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { brushes, shoulderCheck, reach } from '../src/summit/Contact';
+import { BRACE_WINDOW, brushes, shoulderCheck, reach } from '../src/summit/Contact';
 import { checkTarget } from '../src/summit/Rivals';
 import { SummitRun, STEP, neutral } from '../src/summit/run';
 
@@ -44,6 +44,30 @@ for (const side of [-1, 1]) {
   const normal = shoulderCheck(a, b, false);
   const counter = shoulderCheck(c, d, true);
   assert.ok(counter.power > normal.power && c.speed > a.speed && b.speed > d.speed);
+}
+
+{
+  // Holding the brake through a whole warning cannot renew the brace.
+  // A fresh press is required. Air and separation from the threat clear it.
+  const { run, a, b } = pair();
+  run.threat = b;
+  a.braking = true;
+  brushes(run, STEP);
+  assert.ok(a.contact.bracing);
+  for (let i = 0; i < (BRACE_WINDOW + 0.1) / STEP; i++) brushes(run, STEP);
+  assert.ok(!a.contact.bracing);
+  for (const cancel of ['air', 'clear']) {
+    a.braking = false;
+    brushes(run, STEP);
+    a.braking = true;
+    brushes(run, STEP);
+    assert.ok(a.contact.bracing);
+    if (cancel === 'air') a.air = STEP;
+    else run.threat = null;
+    brushes(run, STEP);
+    assert.ok(!a.contact.bracing);
+    a.air = 0;
+  }
 }
 
 {

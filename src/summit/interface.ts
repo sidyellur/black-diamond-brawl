@@ -1,6 +1,7 @@
 import css from './style.css?inline';
 import { timeToLand } from './Flight';
 import { windup } from './Rivals';
+import { BRACE_WINDOW } from './Contact';
 import { rails } from './railsModel';
 import { stars, formatTime } from './TrailMap';
 import { goals, readBook } from './Progress';
@@ -36,7 +37,7 @@ const markup = `
     </div>
     <div id="split" class="glass" hidden></div>
     <div id="ghostGap"  class="glass" hidden></div>
-    <div class="pace glass"><strong id="speed"></strong> KM/H
+    <div class="pace glass"><div id="stance" hidden>Switch</div><strong id="speed"></strong> KM/H
       <div class="trackrow"><span id="energy">Boost</span><span id="percent"></span></div>
       <div class="bar"><div class="fill" id="charge"></div></div></div>
     <div class="callout" hidden><span></span> <b></b><small></small></div>
@@ -44,6 +45,8 @@ const markup = `
     <div class="touch">
       <div class="actions"><button data-key="left" class="arrow" aria-label="Carve left">‹</button><button data-key="right" class="arrow" aria-label="Carve right">›</button></div>
       <div class="actions"><button data-key="boost">Boost</button>
+        <button data-key="press" aria-label="Tail press or butter">Press</button>
+        <button data-key="brake" aria-label="Brace for contact" hidden>Brace</button>
         <button data-key="jump">Jump</button><button data-key="hit">Hit</button></div>
     </div>
     <div class="flash"></div>
@@ -55,7 +58,7 @@ const markup = `
   <div class="pane">
     <div class="top">
       <div class="mark"><i></i>Black Diamond Brawl</div>
-      <div class="actions"><button id="manual" aria-haspopup="dialog">Tricks</button><button id="sound"></button><button id="music"></button><button id="back">Base camp</button></div>
+      <div class="actions"><button id="manual" aria-haspopup="dialog">Tricks</button><button id="sound"></button><button id="quit" hidden>Quit run</button></div>
     </div>
     <div class="pitch">
       <small id="eyebrow"></small><h1></h1>
@@ -92,8 +95,8 @@ export class Interface {
     document.querySelector('#app')!.append(this.root);
     this.canvas = this.root.querySelector('canvas')!;
     this.get('.hintbar').innerHTML = touch
-      ? '<span><b>Hold ‹ ›</b>Carve</span><span><b>Both</b>Brake</span><span><b>Jump</b>At the lip</span><span><b>Hit</b>Check / grab</span><span><b>Boost</b>Tuck</span>'
-      : '<span><b>A D / ← →</b>Carve</span><span><b>↓</b>Brake</span><span><b>Space</b>Jump</span><span><b>F</b>Check / grab</span><span><b>Shift</b>Boost / tuck</span><span><b>Esc</b>Pause</span>';
+      ? '<span><b>Hold ‹ ›</b>Carve</span><span><b>Both</b>Brake</span><span><b>Jump</b>At the lip</span><span><b>Hit</b>Check / grab</span><span><b>Press</b>Butter</span>'
+      : '<span><b>A D / ← →</b>Carve</span><span><b>↓</b>Brake</span><span><b>Space</b>Jump / 180°</span><span><b>F</b>Check / grab</span><span><b>B</b>Press / flip</span><span><b>Shift</b>Boost</span><span><b>Esc</b>Pause</span>';
   }
   show(screen: Screen, r: SummitRun, best: number) {
     this.get('.pane').hidden = screen === 'race' || screen === 'replay';
@@ -101,6 +104,15 @@ export class Interface {
     this.get('#replay').hidden = screen !== 'result';
     this.get('.hud').hidden = screen !== 'race';
     this.get('#retry').hidden = screen !== 'paused';
+    this.get('#quit').hidden = screen !== 'paused';
+    // Retry jumps straight back to the countdown. Previous timestamps
+    // belong to another run and would keep old cues visible on a new clock.
+    if (screen === 'race' && !r.time) {
+      this.until = this.trickUntil = 0;
+      this.hitAt = -5;
+      this.lastGate = -1;
+      this.get('.callout').hidden = true;
+    }
     if (screen === 'race' || screen === 'replay') return;
     const over = screen === 'result',
       pause = screen === 'paused';
@@ -129,11 +141,11 @@ export class Interface {
       ? 'Tap against the lean. Jump in the gold zone for a rail pop.'
       : r.player.air
         ? 'Grab and flip early. Tap Jump in the gold zone to stick the landing.'
-        : 'Carve into a check for more power. Dodge or counter when the warning turns red.';
+        : 'Counter on red or ' + (touch ? 'tap Brace' : 'tap ↓') + ' on gold to keep your line. Steer against a skid to recover.';
     str(
       this.get('.pitch p'),
       over
-        ? r.gateCount + ' gates  ·  ' + r.grinds + ' rails  ·  ' + r.grabs + ' grabs  ·  ' + r.checks + ' checks'
+        ? r.gateCount + ' gates  ·  ' + r.grinds + ' rails  ·  ' + r.grabs + ' grabs  ·  ' + r.counters + ' counters  ·  ' + r.saves + ' saves'
         : pause
           ? briefing
           : activeTrail.description + ' Ride cyan rails or take the blue jumps.'
@@ -158,24 +170,18 @@ export class Interface {
         '  /  ' +
         formatTime(record.time)
     );
-    if (!pause) {
-      this.until = 0;
-      this.trickUntil = 0;
-      this.hitAt = -5;
-      this.lastGate = -1;
-    }
   }
   cue(r: SummitRun) {
     for (const e of r.events) {
-      if (e.hit) this.hitAt = r.time;
+      if (e.hit && !e.impact) this.hitAt = r.time;
       if (!e.text) continue;
       // Keep a landed combo readable if a gate or check follows immediately.
-      if (r.time < this.trickUntil && !e.hit) {
+      if (r.time < this.trickUntil && !e.hit && !e.knockdown && e.sound !== 'trickLand') {
         if (e.impact === 'check')
           str(this.get('.callout small'), e.text + '  +' + points(e.points ?? 0) + '   /   ' + e.hint);
         continue;
       }
-      if (e.sound === 'trickLand' && r.player.flight > 1) this.trickUntil = r.time + 0.78;
+      if (e.sound === 'trickLand' || e.knockdown) this.trickUntil = r.time + 0.78;
       this.until = r.time + 1.03;
       str(this.get('.callout span'), e.text);
       str(this.get('.callout b'), e.points ? '+' + points(e.points) : '');
@@ -195,6 +201,7 @@ export class Interface {
       this.lastGate = r.gateCount;
     }
     str(this.get('.points'), points(r.score));
+    this.get('#stance').hidden = !p.switch;
     str(this.get('#speed'), String(t ? Math.round(p.speed * 3.6) : 0));
     str(this.get('#percent'), Math.floor(r.meter) + '%');
     str(
@@ -215,7 +222,7 @@ export class Interface {
     );
     this.get('.pace').classList.toggle('hot', r.boosting || r.draft > 0.55 || r.carving.pulse > 0);
     this.get('#charge').style.transform = 'scaleX(' + r.meter / 100 + ')';
-    str(this.get('.count'), count > 0 ? String(Math.ceil(count)) : t < 0.5 ? 'Go!' : '');
+    str(this.get('.count'), count > 0 ? String(Math.ceil(count)) : t < 0.5 && !r.checks ? 'Go!' : '');
     this.get('.callout').hidden = !!p.grind || this.until < t || count > 0 || !this.until;
     if (!reduced) this.get('.flash').style.opacity = String(Math.max(0, 1 - (t - this.hitAt) * 3));
     const target = r.target,
@@ -266,7 +273,9 @@ export class Interface {
     balance.hidden = !p.grind;
     const rail = rails.find((a) => a.start > p.d);
     let msg = '';
-    if (count > 0) msg = 'Ride through orange gates to charge boost';
+    const underThreat = !!r.threat && !p.air && !p.stun && !p.grind;
+    const braceNow = underThreat && r.warning <= BRACE_WINDOW;
+    if (count > 0) msg = action + ' beside a rival to check';
     else if (p.grind) {
       const { progress, sweet, balance: lean } = p.grind;
       const danger = Math.abs(lean) > 0.5;
@@ -281,46 +290,67 @@ export class Interface {
         : danger
           ? 'Tap ' + (lean > 0 ? 'left' : 'right') + ' to balance'
           : 'Keep the marker centred';
-    } else if (p.stun) msg = 'Recovering';
+    } else if (p.stun) msg = p.contact.recovering ? 'Edge saved' :
+      p.contact.skid ? 'Hold ' + (p.contact.skid > 0 ? 'left' : 'right') + ' to recover' : 'Recovering';
     else if (p.air) {
       const grab = touch ? 'Grab' : 'F',
         flip = touch ? 'Flip' : 'B';
       if (p.brace) msg = 'Knees bent  /  Ready to land';
       else if (p.canBrace) msg = gold ? jump + ' now!' : jump + ' in the gold zone';
-      else if (p.flight < 1) msg = p.grab ? show.shortName : (touch ? 'Tap Grab' : 'F') + ' in the air';
+      else if (p.flight < 1) msg = show.shortName || (show.canHalf(p) ?
+        (touch ? 'Tap 180°' : 'Space for 180°') + '  /  ' + grab + ' to grab' :
+        (touch ? 'Tap Grab' : 'F') + ' in the air');
+      else if (!touch && show.canHalf(p) && show.turns)
+        msg = 'Space for ' + (show.turns + 0.5) * 360 + '°' + (show.canSpin(p) ? '  /  Turn + F to spin' : '');
       else if (show.canFlip(p) && !p.grab) msg = flip + ' to flip  /  Steer + ' + grab + ' to spin';
       else if (show.canSpin(p) && show.turns)
         msg = 'Turn + ' + grab + ' again  /  ' + (show.turns + 1) * 360 + '°';
       else if (show.canGrab(p) && !p.grab) msg = (show.canSpin(p) ? 'Steer + ' : '') + grab + ' to grab';
       else if (show.canGrab(p) && p.grab && show.holds.length < 3) msg = 'Change direction + ' + grab;
       else msg = jump + ' in the gold zone';
-    } else if (r.threat)
-      msg = (target === r.threat && !p.cooldown ? action + ' to counter' : 'Carve away') + '  /  ' + r.threat.name;
-    else if (rail && rail.start - p.d < 26 && Math.abs(rail.x - p.x) < 3.4) msg = 'Ride onto the cyan arrows';
+    } else if (r.threat) {
+      const counter = target === r.threat && !p.cooldown;
+      const defense = counter ? (touch ? 'Counter' : 'F to counter') : 'Carve away';
+      const brace = touch ? 'Brace' : '↓ to brace';
+      msg = braceNow && p.contact.bracing
+        ? 'Braced'
+        : defense + '  /  ' + brace + (braceNow ? ' now' : ' on gold');
+    } else if (rail && rail.start - p.d < 26 && Math.abs(rail.x - p.x) < 3.4) msg = 'Ride onto the cyan arrows';
     else if (lip && lip.d - p.d < 17 && Math.abs(lip.x - p.x) < 3.2)
       msg = p.popAt
         ? 'Loaded  /  Ready to pop'
         : lip.d - p.d < Math.max(3.8, p.speed * 0.22)
           ? jump + ' now!'
           : 'Jump at the lip for extra air';
-    else if (target && !p.cooldown && t > 0.5) msg = action + '  /  Check ' + target.name;
+    else if (target && !p.cooldown && t > 0.5)
+      msg = action + '  /  Check ' + target.name;
+    else if (p.butter.elapsed) msg = p.butter.direction ? 'Butter 180°' : 'Tail press';
     else if (r.draft > 0.55) msg = 'Slipstream  /  Charging boost';
     else if (p.powder) msg = 'Deep powder  /  Carve ' + (p.u > 0 ? 'left' : 'right');
     else if (rail && rail.start - p.d < 65 && rail.start - p.d > 22 && p.speed > 12)
       msg = rail.side === 1 ? 'Jump left   /   Rail right' : 'Rail left   /   Jump right';
+    else if (t - r.lastCheck < 0.85) msg = '';
     else if (r.time < 5.3) msg = touch ? 'Hold ‹ › to carve' : 'A D  /  Carve toward the gates';
+    else if (t < 10 && p.tuck < 0.02) msg = touch ? 'Turn + Press for a butter' : 'Turn + B for a butter';
     else if (!r.boosting && r.meter >= 60) msg = touch ? 'Hold Boost' : 'Hold Shift to boost';
     const tip = this.get('.tip');
     tip.hidden = !msg;
     str(this.get('.tip span'), msg);
-    tip.classList.toggle('gold', gold || !!p.grind?.sweet);
+    tip.classList.toggle('gold', braceNow || gold || !!p.grind?.sweet);
     if (r.threat) this.get('.tip i').style.transform = 'scaleX(' + r.warning / windup(r.threat) + ')';
     this.get('[data-key=jump]').classList.toggle('gold', gold || !!p.grind?.sweet);
-    str(this.get('[data-key=jump]'), p.air && p.flight > 1 ? 'Land' : 'Jump');
+    const half = show.canHalf(p);
+    this.get('[data-key=jump]').classList.toggle('available', half);
+    str(this.get('[data-key=jump]'), half ? (show.turns + 0.5) * 360 + '°' : p.air && p.flight > 1 ? 'Land' : 'Jump');
+    this.get('[data-key=press]').hidden = !!(underThreat || p.air || p.grind || p.stun || p.powder || p.braking || r.boosting || p.speed < 8);
+    const braceButton = this.get('[data-key=brake]');
+    braceButton.hidden = !underThreat;
+    braceButton.classList.toggle('gold', braceNow);
     const boost = this.get('[data-key=boost]');
+    this.get('[data-key=hit]').classList.toggle('counter', !!r.threat && target === r.threat && !p.cooldown && !p.air);
     str(boost, p.air && p.flight > 1 ? 'Flip' : 'Boost');
     boost.classList.toggle('available', !!p.air && show.canFlip(p));
-    tip.classList.toggle('alert', !!r.threat && !p.air);
+    tip.classList.toggle('alert', underThreat);
     // Preserve the warning side when a rider comes from the blind spot.
     tip.classList.toggle('left', !!r.threat && r.threat.x < p.x);
     str(

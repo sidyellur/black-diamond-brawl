@@ -20,7 +20,7 @@ See [iPhone build and device guide](IPHONE.md). Physical-device signing and inst
 
 ## Summit 3D
 
-Choose **Summit 3D** at Base Camp or press **R**. Open **Trail map** before a race or after the finish. White diamonds mark a choice between a blue ramp and a cyan rail. Each full run covers 3.6 km with split times at 1.2 km and 2.4 km. To play a shorter race, choose **Switch to 1.2 km** on the map.
+The game opens in 3D. Select **Drop in** or press **Enter** to race. Open **Trail map** before a race or after the finish. White diamonds mark a choice between a blue ramp and a cyan rail. Each full run covers 3.6 km with split times at 1.2 km and 2.4 km. To play a shorter race, choose **Switch to 1.2 km** on the map.
 
 | Full run | Drop | Gates | Jump or rail choices | Goals |
 | --- | ---: | ---: | ---: | --- |
@@ -34,7 +34,7 @@ Choose **Summit 3D** at Base Camp or press **R**. Open **Trail map** before a ra
 | Timber Run | 374 m | 18 | 5 | Link turns three times, carve through three gates, win |
 | Glacier Rush | 513 m | 12 | 8 | Land three spins, pop off two rails, finish under a minute |
 
-Finish a race to bank stars. Earn them across as many runs as you like and pause to check progress. For a repeatable run, use `?summit=1&trail=timber&seed=202`. Change `timber` to `ridge` or `glacier` to try a different trail. Add `&distance=sprint` for a shorter race. The seed changes the trees and rocks on the course. Summit requires WebGL 2. If initialization fails, the loading screen links back to the classic races.
+Finish a race to bank stars. Earn them across as many runs as you like and pause to check progress. For a repeatable run, use `?trail=timber&seed=202`. Change `timber` to `ridge` or `glacier` to try a different trail. Add `&distance=sprint` for a shorter race. The seed changes the trees and rocks on the course. Summit requires WebGL 2. If WebGL 2 is unavailable, the loading screen offers a compatibility mode.
 
 | Action | Keyboard | Touch |
 | --- | --- | --- |
@@ -44,28 +44,41 @@ Finish a race to bank stars. Earn them across as many runs as you like and pause
 | Brake | Down arrow | Hold both arrows |
 | Tuck and use boost | Shift or S | Hold Boost |
 | Shoulder check or counter | F or K | Tap Hit or Counter when a rival is in reach |
+| Brace for a check | Tap ↓ as the warning turns gold | Tap Brace when it turns gold |
+| Recover from a hit | Steer against the slide | Hold the arrow opposite the slide |
+| Tail press | B on the snow | Tap Press |
+| Butter 180° | Turn + B on the snow | Turn + Press |
 | Jump | Space, W or Up arrow | Tap Jump |
+| Add a half turn | Space again early in the air | Tap the degree number on the Jump button |
 | Grab | F or K in the air | Tap Grab |
 | Flip | B or tap Shift in the air | Tap Flip, which replaces Boost on big jumps |
 | Absorb a landing | Space, W or Up arrow in gold | Tap Land in gold |
 | Balance on a rail | Tap left or right against the lean | Tap the opposite arrow |
 | Pop off a rail | Space, W or Up in the gold zone | Tap Jump in the gold zone |
 | Pause | Esc or P | Tap the pause button |
+| Return to trail selection | Pause and select Quit run | Pause and tap Quit run |
+| Toggle wind, board and race effects | M | Tap Sound on the menu or while paused |
 | Watch the highlight | R on the results screen | Tap Best Moment |
 
 **Carving.** Hold an edge long enough to cross the slope, then switch edges and draw an S. Each linked turn charges boost. Aim through the middle of an orange gate as you come out of a turn for extra points and boost. Release your edge on the straight. Braking, a jump, powder or a collision breaks the link. Listen for the board scraping on the engaged edge and a softer sound in powder.
 
 **Rivals.** Nova drafts and passes, Slate closes in for checks, Frost cuts inside the bends and Ember aims for ramps. Draft to charge boost. A brush can nudge both riders off line. For a stronger check, carve toward the rider as you make contact. Reaching for someone pulling away costs momentum. The warning arrow and stereo cue give away the approaching side. Counter when the rider comes within reach or carve away. Rivals can also check one another.
 
+**Brace and recover.** The red warning turns gold for the final 0.3 seconds. Tap ↓ or **Brace** then to keep your Flow and most of your speed. On touch, **Brace** replaces **Press** during the warning. Holding the brake early slows you down and the brace expires. Release it and tap again on gold. Most checks cause a short skid. A strong crossing hit against a loaded edge can take a rider down. Steer against the slide to regain your edge sooner.
+
+**Flatland.** At speed on packed snow, release Boost and tap Press to shift your weight onto the tail. Start turning as you press to pivot into a butter 180°. Your other foot now leads. This is called riding switch. Steering still follows the arrows, with a slightly slower edge change. Butter back or land an odd half turn to return to your usual stance. Repeat presses and butters within 48 m of a scored one let you change stance without adding points. Hold a deep carve at speed to skim a glove across the snow.
+
 **Rails.** Steer onto the cyan arrows with your board on the snow. Ease off the turn as you lock on. Keep the marker near the middle with short taps against the lean. Ride off the end for a clean slide or jump from the gold section while balanced. A well-timed pop gives you enough height for a spinning grab. Jumping early lets you leave safely but costs the rail bonus.
 
-**Takeoff.** Ride between the blue lines to launch automatically. Tap Jump as you approach the lip to load the board, bend your knees and spring from the crest. The speed, ramp shape and slope below determine your airtime. Flat-ground jumps allow a single grab. Your first flat grab earns a bonus. Pass a gate, take a ramp or complete a rail to refresh it.
+**Takeoff.** Ride between the blue lines to launch automatically. Tap Jump as you approach the lip to load the board, bend your knees and spring from the crest. The speed, ramp shape and slope below determine your airtime. Flat-ground jumps allow a single grab and a 180°. Your first flat trick earns a bonus. Pass a gate, take a ramp or complete a rail to refresh it.
 
 **Trick combinations.** Start early on the taller jumps. Each new rotation needs enough time to finish. You can combine a flip with a spinning grab.
 
 | Move | How to do it |
 | --- | --- |
 | Indy | Grab with the arrows released. |
+| 180° | Tap Jump again early in the air. Turn as you tap to choose the direction. You land switch. |
+| 540° or 900° | Start a 360° or 720° spinning grab and tap Jump once while you still have enough air. The landing window is reserved for bracing. |
 | Nose or tail | Hold left for nose or right for tail as you grab. Start early on a ramp for a 360°. |
 | 720° or 1080° | Keep turning in the same direction and tap Grab again for each extra rotation. |
 | Method | Release the turn after a spinning grab and tap Grab again. |
@@ -74,9 +87,13 @@ Finish a race to bank stars. Earn them across as many runs as you like and pause
 
 **Touchdown.** Tap Land as the white marker crosses gold for a perfect landing. An early brace still helps. A hard impact scrubs speed and an unfinished rotation can catch an edge and break your combo. Tap just once to brace. Impact depends on how fast you meet the slope, so a steep landing can feel surprisingly soft.
 
-**Records and ghosts.** Finish order decides the race. Each trail and distance saves a best time, score and stars on this device. Previous Summit stars and scores carry over to Sprint. The new physics require a fresh time and ghost. Ride again on the same seed to race your fastest ghost. The gap shows how far ahead or behind you are in metres. The ghost cannot check you or give you a draft. Toggle **Ghost on** or **Ghost off** before a run. On a different seed, **Race best ghost** loads the course from your record.
+**Records and ghosts.** Finish order decides the race. Each trail and distance saves a best time, score and stars on this device. Scores and stars carry over. The trail map shows your prior time until you set a time under the new physics. Finish a new run to record a compatible ghost. Ride again on the same seed to race your fastest ghost. The gap shows how far ahead or behind you are in metres. The ghost cannot check you or give you a draft. Toggle **Ghost on** or **Ghost off** before a run. On a different seed, **Race best ghost** loads the course from your record.
 
 **Best Moment** replays a highlight of your latest run until you start another. Reduced motion keeps the chase view steady and awards rotations without spinning the rider. Summit uses your Locker colors and leaves Cup standings, unlocks and Daily records alone.
+
+## Compatibility mode
+
+The following controls and races apply to the older renderer for devices without WebGL 2.
 
 ## Reading the classic slope
 
@@ -117,7 +134,7 @@ Land cleanly after clearing a rock or mogul, or taking a big launch. A grab adds
 | `G` / `L` | Shove: push the marked rival one lane, in a direction you choose (see below) |
 | `Shift` / `S` / `↓` (hold) | Boost: burn the boost meter for 20% more top speed. The meter fills from near misses, trick landings, hits, counters and knockouts; needs 20 to start. Boost cuts out in the air (the flames sputter out on takeoff and relight on landing if you are still holding it), and rocks or lost fights drain it. While it burns, twin rocket flames pour out behind the board and the screen-edge streaks turn warm; with reduced motion set, you get two steady flames and nothing flickers |
 | `Esc` / `P` | Pause / resume |
-| `M` | Toggle sound (on the title screen, `M` toggles the music) |
+| `M` | Toggle sound |
 | `R` while paused | Retry the current race or lesson |
 | `Tab` / `Shift+Tab`, `Enter` | Choose and activate a menu button |
 
@@ -262,7 +279,6 @@ are reconciled where possible, but localStorage is not a cross-process transacti
 - Attacks use text, shapes and progress bars as well as color
 - Menus support keyboard focus, mouse and touch
 - OS reduced-motion preference reduces camera roll, shake, flashes, slow motion, zooms and decorative movement
-- Music (a code-generated loop whose layers follow your Flow chain) has its own on/off, on the title screen and the pause menu; audition every sound at `?soundcheck=1`
 - Sound can be muted; leaving the app/tab pauses and requires explicit Resume
 - Native controls respect the notch and home indicator
 - Canvas fallback works without WebGL; request it with `?renderer=canvas`

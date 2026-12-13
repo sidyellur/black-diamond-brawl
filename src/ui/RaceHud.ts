@@ -131,7 +131,6 @@ export class RaceHud {
   private readonly weaponText: Phaser.GameObjects.Text;
   private readonly shieldText: Phaser.GameObjects.Text;
   private readonly muteLabel: Phaser.GameObjects.Text;
-  private readonly musicLabel: Phaser.GameObjects.Text;
   private readonly touch: boolean;
   private readonly helpBg: Phaser.GameObjects.Rectangle;
   private strikeLabel: Phaser.GameObjects.Text | null = null;
@@ -149,9 +148,6 @@ export class RaceHud {
     restart: () => void;
     menu: () => void;
     mute: () => boolean;
-    /** Toggles the music preference; returns whether music is now on. */
-    music: () => boolean;
-    musicOn: boolean;
     control: (action: InputAction, down: boolean, source: string) => void;
   }) {
     this.touch = isTouchLayout(scene);
@@ -294,12 +290,6 @@ export class RaceHud {
       this.bindButton(b, callback);
       this.pauseOverlay.add([b, t]);
     }
-    // Music on/off sits under the three main buttons, which keep their positions.
-    const musicButton = scene.add.rectangle(SCREEN_W / 2, 418, 340, 32, 0x1b2836).setStrokeStyle(1, UI.panelEdge).setInteractive({ useHandCursor: true });
-    this.musicLabel = scene.add.text(SCREEN_W / 2, 418, '', { fontFamily: 'Arial, Helvetica, sans-serif', fontSize: '14px', color: hex(UI.inkHigh), fontStyle: 'bold' }).setOrigin(0.5);
-    this.setMusic(actions.musicOn);
-    this.bindButton(musicButton, () => this.setMusic(actions.music()));
-    this.pauseOverlay.add([musicButton, this.musicLabel]);
     this.pauseOverlay.add(scene.add.text(SCREEN_W / 2, 454, 'Clean hits, shoves, close calls and landings build Flow. Damage breaks it.', {
       fontFamily: 'Arial, Helvetica, sans-serif', fontSize: '11px', color: hex(UI.inkLow)
     }).setOrigin(0.5));
@@ -438,7 +428,6 @@ export class RaceHud {
     this.tauntName.setPosition(-width / 2 + 36, -14);
     this.tauntLine.setPosition(-width / 2 + 20, 11);
   }
-  setMusic(on: boolean): void { this.musicLabel.setText(on ? 'MUSIC   ON' : 'MUSIC   OFF'); }
   setMuted(muted: boolean): void { this.muteLabel.setText(this.touch ? (muted ? 'MUTED' : 'SOUND') : (muted ? 'M MUTED' : 'M SOUND')); }
 
   /** Boost bar: fill + a tick at the minimum-to-start level + text, so the

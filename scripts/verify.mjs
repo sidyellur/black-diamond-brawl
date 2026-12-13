@@ -72,7 +72,7 @@ try {
   await step('interrupted mobile audio recovery', () => run('node', ['--import', 'tsx', 'scripts/verifyAudioRecovery.ts']));
   await step('native and browser storage', () => run('node', ['--import', 'tsx', 'scripts/verifyStorage.ts']));
   await step('persistent records', () => run('node', ['scripts/verifyRecords.mjs']));
-  for (const script of ['verifySummit', 'verifyCarving', 'verifyRivals', 'verifyRails', 'verifyTrails', 'verifyTrailProgress', 'verifyFlight', 'verifyAerials', 'verifyContact', 'verifyLongTrails', 'verifyBigAir', 'verifyFreestyle', 'verifySkillCombat', 'verifyPersonalities', 'verifyMountains', 'verifyProgression', 'verifyGhosts', 'verifyPractice', 'verifyNaturalRaceDriver', 'verifyBoost', 'verifyTreeStrikes', 'verifyStagger', 'verifyShove', 'verifyStrike', 'verifyPickups', 'verifyGrudges', 'verifyPowder', 'verifyIce', 'verifyChute', 'verifyFeel', 'verifySteerZones', 'verifyFlames']) {
+  for (const script of ['verifySummit', 'verifyCarving', 'verifyRivals', 'verifyRails', 'verifyTrails', 'verifyTrailProgress', 'verifyFlight', 'verifyAerials', 'verifyContact', 'verifyKnockback', 'verifySwitch', 'verifyButter', 'verifyBoarder', 'verifyLongTrails', 'verifyBigAir', 'verifyFreestyle', 'verifySkillCombat', 'verifyPersonalities', 'verifyMountains', 'verifyProgression', 'verifyGhosts', 'verifyPractice', 'verifyNaturalRaceDriver', 'verifyBoost', 'verifyTreeStrikes', 'verifyStagger', 'verifyShove', 'verifyStrike', 'verifyPickups', 'verifyGrudges', 'verifyPowder', 'verifyIce', 'verifyChute', 'verifyFeel', 'verifySteerZones', 'verifyFlames']) {
     await step(script, () => run('node', ['--import', 'tsx', `scripts/${script}.ts`]));
   }
   await step('course solvability', () => run('npm', ['run', 'verify:solvability']));
@@ -95,7 +95,7 @@ try {
       ['browser controls and replay acceptance', 'scripts/browserAcceptance.mjs'],
       ['WebKit iPhone acceptance', 'scripts/mobileAcceptance.mjs'],
       ['expanded gameplay acceptance', 'scripts/expansionAcceptance.mjs'],
-      ['feel pass acceptance (slow motion, music, Sound Check)', 'scripts/feelAcceptance.mjs'],
+      ['feel pass acceptance (slow motion, effects, Sound Check)', 'scripts/feelAcceptance.mjs'],
       ['cup daily locker menus', 'scripts/verifyMenus.mjs']
     ]) {
       try {

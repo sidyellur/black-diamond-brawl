@@ -59,7 +59,7 @@ function line(run: SummitRun, r: Racer) {
       if (Math.abs(gap) < 9) {
         const side = r.x < p.x ? -1 : 1;
         const tell = run.threat === r ? smooth(0.48, 0.88, run.warning) : 0;
-        return p.u + side * (1.27 + 0.48 * tell);
+        return p.u + side * (1.12 + 0.28 * tell);
       }
       return 1 + 2.9 * offset;
     }
@@ -94,7 +94,7 @@ export function steerRival(run: SummitRun, r: Racer): number {
     const dx = r.x - other.x;
     const side = Math.sign(dx || r.id - other.id);
     const room = (1 - smooth(1.4, 3.5, Math.abs(other.d - r.d))) * (1 - smooth(2, 3.5, Math.abs(dx)));
-    const space = attacking && other === player ? 0.98 : 1.34;
+    const space = other === player && attacking ? 0.9 : other === player && r.id === 2 ? 1.14 : 1.34;
     const intrusion = (other.u - target) * side + space;
     if (intrusion > 0) target += side * intrusion * room;
   }

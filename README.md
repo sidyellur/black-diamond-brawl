@@ -2,48 +2,25 @@
 
 A downhill snowboarding combat racer. Carve down a mountain against four rivals, dodge the trees, catch big air, and fight your way to the finish.
 
-## ▶ [Play it now](https://sidyellur.github.io/black-diamond-brawl/)
+## ▶ [Play Black Diamond Brawl in 3D](https://sidyellur.github.io/black-diamond-brawl/)
 
 **https://sidyellur.github.io/black-diamond-brawl/**
 
-It runs in any modern browser, on a computer or a phone. Nothing to install and no account needed.
+The game opens directly in 3D on computers and phones with WebGL 2. Nothing to install and no account needed.
 
 On a phone, turn it to landscape. On an iPhone you can tap Share → Add to Home Screen in Safari to get a full-screen icon.
 
 ## Summit 3D
 
-Choose **Summit 3D** or press **R**. Race four rivals down the 3.6 km Summit Ridge, Timber Run or Glacier Rush. Open **Trail map** to change mountains or switch to a 1.2 km Sprint. Full runs and Sprints have separate stars, records and ghosts.
+Select **Drop in** or press **Enter** to start. Race four rivals down the 3.6 km Summit Ridge, Timber Run or Glacier Rush. Open **Trail map** to change mountains or switch to a 1.2 km Sprint. Full runs and Sprints have separate stars, records and ghosts.
 
-Link turns to charge boost, race a rival for the inside line or lean into a shoulder check. Take a cyan rail or line up a blue jump. On a high jump, tap **Flip** (B), hold a turn and tap **Grab** (F) for a spinning grab. Watch the landing meter and tap **Land** (Space) in gold. Open **Tricks** for the move list, including five grabs and rotations up to 1080°.
+Tap **Hit** (F) beside a rival. Glancing checks cost speed, while a hard carve into a loaded edge can take a rider down. When a rival closes in, **Counter** (F) on red or tap **Brace** (↓) as the warning turns gold to absorb the contact and keep your combo. Steer against a skid to recover faster.
+
+Tap **Press** (B) on snow for a tail press. Add a turn to butter 180° and ride switch. Take a cyan rail or line up a blue jump. In the air, tap **Flip** (B), hold a turn and tap **Grab** (F) for a spinning grab. Tap **Jump** (Space) again early to add 180°, then tap **Land** (Space) in gold. Open **Tricks** for five grabs, rotations up to 1080° and more.
+
+Use **Sound** or press **M** to toggle the wind, board, landing and contact sounds. Pause with **Esc** or **P**. Choose **Quit run** to return to the trail menu.
 
 Each trail has three goals per distance. Beat your best ghost or replay a highlight with **Best Moment**. [See the Summit controls](docs/GUIDE.md#summit-3d). Summit requires WebGL 2.
-
-## Classic races
-
-- **Race** four rivals down a different mountain every time, or replay one with its seed.
-- **Fight.** Hit rivals to stagger them, counter their attacks, or shove them into rocks and trees.
-- **Draft.** Follow a rival in the same lane to charge boost, then pull out to pass.
-- **Grab.** Press F or K in the air, or tap GRAB. Aim for gold on the timing meter. Hold a direction for a tail grab.
-- **Boost.** Near misses, tricks and hits fill a meter you can burn for extra speed, with twin rocket flames out the back of the board.
-- **Grab pickups:** a ski pole, a shield, speed wax and a snowball to throw.
-- **Read the terrain:** powder slows you unless you jump it, ice makes you slide, and the tree chute squeezes everyone into three lanes.
-- **Mind the trees.** The first one is a heavy crash. The second ends your run.
-
-The classic modes include Big Air (six cliff jumps), Trick Park (six jumps with medals for perfect grabs), Drop In (a quick race), Practice, a three-race Cup where rivals hold grudges, a Daily Run everyone shares, and a Locker of unlockable boards and jackets.
-
-## Classic controls
-
-| Action | Keyboard | Touch |
-| --- | --- | --- |
-| Carve left / right | `←` `→` or `A` `D` | Hold the big `‹` `›` zones in the bottom-left corner; slide a thumb across to switch |
-| Jump | `Space`, `↑` or `W` | JUMP |
-| Attack | `F` or `K` | HIT |
-| Shove | `G` or `L` | HIT, when a rival is beside a tree or rock (the button reads SHOVE) |
-| Boost | `Shift`, `S` or `↓` | BOOST (hold) |
-| Pause | `Esc` or `P` | PAUSE |
-| Sound on / off | `M` | SOUND |
-
-Music has its own on/off on the title screen and in the pause menu. To audition every sound effect and the music layers, open the [Sound Check](https://sidyellur.github.io/black-diamond-brawl/?soundcheck=1).
 
 ## Run it yourself
 

@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { SCREEN_W } from '../config';
 import { getRaceAudio, type RaceAudio } from '../audio/RaceAudio';
 import { SOUND_KINDS, SOUNDS, type SoundGroup, type SoundKind } from '../audio/effects';
-import { renderGrind, renderMusic, renderRide, renderSound } from '../audio/render';
+import { renderGrind, renderRide, renderSound } from '../audio/render';
 import { UI } from '../render/palette';
 import { menuText } from '../frontend/menu';
 
@@ -17,8 +17,7 @@ const GRID_X = 14;
 const GRID_Y = 62;
 
 /**
- * Sound Check, at `?soundcheck=1`: one big button per sound effect, the music
- * with a stepper through its Flow layers, and the speed and surface layers.
+ * Sound Check, at `?soundcheck=1`: one button per effect and controls for speed, carving and the surface.
  * Made so the game's owner can audition everything on a phone without having
  * to cause each event in a race, and say which sounds are wrong.
  *
@@ -63,34 +62,14 @@ export class SoundCheckScene extends Phaser.Scene {
       }), 13);
     });
 
-    // Music row: play/stop, Flow layer stepper, ducking.
     const rowY = 416;
-    let level = 0;
-    let musicPlaying = false;
-    const levelText = menuText(this, 0, 0, '', 14, UI.inkHigh, true).setOrigin(0.5);
-    const layerNames = ['PULSE + BASS', '+ HATS', '+ LEAD', '+ SNARE, PAD'];
-    const refreshLevel = () => { levelText.setText(`FLOW ${level}  ${layerNames[level]}`); audio.setMusicLevel(level); };
-    const playButton = button(14, rowY, 178, 48, 'MUSIC  PLAY', UI.accentGood, withAudio(() => {
-      musicPlaying = !musicPlaying;
-      if (musicPlaying) { audio.startMusic(); refreshLevel(); } else audio.stopMusic();
-      playButton.text.setText(musicPlaying ? 'MUSIC  STOP' : 'MUSIC  PLAY');
-      status.setText(audio.isMusicOn && !audio.isMuted ? 'Music loop' : 'Music is switched off or muted: turn it on below');
-    }), 14);
-    button(200, rowY, 56, 48, '-', UI.inkMid, () => { level = Math.max(0, level - 1); refreshLevel(); }, 24);
-    levelText.setPosition(380, rowY + 24);
-    button(504, rowY, 56, 48, '+', UI.inkMid, () => { level = Math.min(3, level + 1); refreshLevel(); }, 24);
-    button(570, rowY, 112, 48, 'DUCK', UI.inkMid, withAudio(() => audio.duck(900)), 14);
-    const musicToggle = button(690, rowY, 130, 48, '', UI.accentInfo, () => {
-      audio.toggleMusic(); paintToggles();
-    }, 13);
     const soundToggle = button(828, rowY, 118, 48, '', UI.accentInfo, () => {
       audio.toggle(); paintToggles();
     }, 13);
     const paintToggles = () => {
-      musicToggle.text.setText(audio.isMusicOn ? 'MUSIC: ON' : 'MUSIC: OFF');
       soundToggle.text.setText(audio.isMuted ? 'SOUND: MUTED' : 'SOUND: ON');
     };
-    refreshLevel(); paintToggles();
+    paintToggles();
 
     // Ride row: how speed and surface sound.
     const rideY = 472;
@@ -117,14 +96,14 @@ export class SoundCheckScene extends Phaser.Scene {
     paintRide();
 
     const back = menuText(this, SCREEN_W - 14, 20, 'TITLE', 14, UI.accentInfo, true).setOrigin(1, 0).setInteractive({ useHandCursor: true });
-    back.on('pointerdown', () => { audio.stopMusic(); audio.ride(0); this.scene.start('TitleScene'); });
+    back.on('pointerdown', () => { audio.ride(0); this.scene.start('TitleScene'); });
 
     this.events.on(Phaser.Scenes.Events.UPDATE, () => {
       if (riding) audio.ride(speed, false, carving, speed > 1.1, surface);
     });
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => { audio.stopMusic(); audio.ride(0); });
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => { audio.ride(0); });
 
     // The measurement script renders the same recipes offline through this handle.
-    (window as unknown as { __audioLab: unknown }).__audioLab = { renderSound, renderMusic, renderRide, renderGrind, SOUNDS, SOUND_KINDS };
+    (window as unknown as { __audioLab: unknown }).__audioLab = { renderSound, renderRide, renderGrind, SOUNDS, SOUND_KINDS };
   }
 }

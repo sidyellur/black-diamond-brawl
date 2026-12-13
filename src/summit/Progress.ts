@@ -2,7 +2,13 @@ import { activeTrail, TRAILS, sprint, type TrailId } from './course';
 import { STEP, SummitRun, neutral } from './run';
 import type { Highlights } from './Replay';
 
+// Input tapes simulate the entire pack. Contact and stance must use the
+// same model that recorded the line or the ghost can miss whole features.
+const MODEL = 3;
+
 export interface TrailRecord {
+  model: number;
+  priorTime: number;
   score: number;
   stars: number;
   seed: number;
@@ -64,7 +70,9 @@ function validTape(data: unknown, time: number): data is number[] {
     const tick = Math.floor(code / 128);
     if (!Number.isSafeInteger(code) || tick <= last || tick >= Math.round(time / STEP) || (code & 3) === 3)
       return false;
-    if (last === -1 && (tick !== 0 || code & 64)) return false;
+    if (last === -1 && tick !== 0) return false;
+    // A flip/press is an edge. It cannot stay high for the entire race.
+    if (code & 64 && last === -1 && data.length === 1) return false;
     last = tick;
   }
   return true;
@@ -72,7 +80,7 @@ function validTape(data: unknown, time: number): data is number[] {
 
 function readTrail(entry?: Partial<TrailRecord>): TrailRecord {
   const { score = 0, stars = 0, time = 0, seed = -1, tape = [] } = entry ?? {};
-  const validTime =
+  const recorded =
     typeof time === 'number' &&
     time >= 30 &&
     time < 1200 &&
@@ -80,7 +88,11 @@ function readTrail(entry?: Partial<TrailRecord>): TrailRecord {
     seed >= 0 &&
     seed <= 0xffffffff &&
     validTape(tape, time);
+  const validTime = recorded && entry?.model === MODEL;
+  const prior = recorded && !validTime ? time : entry?.priorTime;
   return {
+    model: MODEL,
+    priorTime: typeof prior === 'number' && prior >= 30 && prior < 1200 ? prior : 0,
     score: Number.isSafeInteger(score) && score > 0 ? score : 0,
     stars: Number.isInteger(stars) && stars >= 0 && stars <= 7 ? stars : 0,
     time: validTime ? time : 0,
