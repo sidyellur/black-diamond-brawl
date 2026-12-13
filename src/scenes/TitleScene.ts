@@ -53,6 +53,7 @@ export class TitleScene extends Phaser.Scene {
       if (code === 'KeyC') this.openMenu('CupScene');
       if (code === 'KeyD') this.startRace(dailyRace());
       if (code === 'KeyB') this.startPark(true);
+      if (code === 'KeyR') this.startSummit();
       if (code === 'KeyT') this.startPark();
       if (code === 'KeyP') this.startRace({ ...createQuickRace(this.seed), mode: 'practice' });
       if (code === 'KeyL') this.openMenu('LockerScene');
@@ -140,14 +141,25 @@ export class TitleScene extends Phaser.Scene {
 
   private addTitle(): void {
     titleLogo(this);
-    menuText(this, 49, 245, 'Four rivals. One finish line.', 21, UI.inkHigh, true);
-    menuText(this, 49, 276, 'Draft for boost. Grab over rocks. Fight for first.', 15, UI.inkMid);
+    menuText(this, 49, 245, 'Four rivals. One finish line.', 18, UI.inkHigh, true);
+    menuText(this, 49, 276, 'Carve, grab and fight for first.', 15, UI.inkMid);
     this.dropInButton = menuButton(this, 48, 325, 263, 'DROP IN', 'ENTER', () => this.startRace(), true);
     menuButton(this, 324, 325, 195, 'NEW MOUNTAIN', 'N', () => this.newMountain());
+    const summit = menuButton(this, 324, 244, 195, 'SUMMIT 3D', 'R', () => this.startSummit());
+    (summit.getAt(1) as Phaser.GameObjects.Text).setColor('#78e5ff');
     this.courseLabel = menuText(this, 49, 394, '', 12, UI.inkMid, true).setFontFamily(MONO);
     this.courseRecord = menuText(this, 49, 415, '', 12, UI.inkLow);
   }
 
+
+  private startSummit(): void {
+    if (this.leaving) return;
+    this.leaving = true;
+    const link = new URL(location.href);
+    link.searchParams.set('summit', '1');
+    link.searchParams.set('seed', String(this.seed));
+    location.assign(link.href);
+  }
 
   private startPark(bigAir = false): void {
     this.startRace({ ...createQuickRace(this.seed), mode: 'practice', trickPark: true, bigAir });

@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { placeShadow } from '../render/castShadow';
 import { MAX_ENTITY_SCREEN_FRACTION, SCREEN_W, SEGMENT_LENGTH } from '../config';
 import { entityDepth } from '../render/depth';
 import { ShadowRenderer } from '../render/ShadowRenderer';
@@ -26,6 +27,7 @@ const WIDTH_FRACTION: Record<ObstacleKind, number> = {
  */
 export class ObstacleRenderer {
   private readonly pool: Phaser.GameObjects.Sprite[] = [];
+  private readonly casts: Phaser.GameObjects.Sprite[] = [];
   private readonly scene: Phaser.Scene;
   /** Called for every sprite the pool creates. The pool grows lazily
    *  mid-race, so a UI camera must be told to ignore each new sprite as it
@@ -44,7 +46,7 @@ export class ObstacleRenderer {
     camera: Camera,
     shadows?: ShadowRenderer
   ): void {
-    let used = 0;
+    let used = 0, castCount = 0;
 
     for (const obstacle of obstacles) {
       const projected = projectEntity(
@@ -62,13 +64,15 @@ export class ObstacleRenderer {
       // Stable world placement selects art only: projection, size and collision
       // geometry remain identical for every conifer variant.
       const variant = Math.abs(Math.floor(obstacle.z / SEGMENT_LENGTH) + obstacle.lane * 7) % TREE_VARIANT_FRAMES.length;
-      sprite.setFrame(obstacle.kind === 'tree' ? TREE_VARIANT_FRAMES[variant] : OBSTACLE_FRAMES[obstacle.kind]);
+      const frame = obstacle.kind === 'tree' ? TREE_VARIANT_FRAMES[variant] : OBSTACLE_FRAMES[obstacle.kind];
+      sprite.setFrame(frame);
       // Origin bottom-centre plants the base on the projected road surface.
       const widthPx = softClampWidth(
         projected.screenW * WIDTH_FRACTION[obstacle.kind],
         SCREEN_W * MAX_ENTITY_SCREEN_FRACTION
       );
-      sprite.setScale(widthPx / OBSTACLE_FRAME_SIZE);
+      const scale = widthPx / OBSTACLE_FRAME_SIZE;
+      sprite.setScale(scale, obstacle.kind === 'tree' ? scale * 1.38 : scale);
       sprite.setPosition(projected.screenX, projected.screenY);
       // Nearer (smaller world-Z) → higher depth → drawn on top (far-to-near).
       sprite.setDepth(entityDepth(obstacle.z));
@@ -77,9 +81,19 @@ export class ObstacleRenderer {
       // their own shading already carries one.
       if (shadows && obstacle.kind !== 'mogul') {
         shadows.draw(projected.screenX, projected.screenY, widthPx * 0.75);
+        if (widthPx > 19) {
+          let cast = this.casts[castCount];
+          if (!cast) {
+            this.casts[castCount] = cast = this.scene.add.sprite(0, 0, OBSTACLE_TEXTURE_KEY);
+            this.onCreate?.(cast);
+          }
+          placeShadow(cast, frame, projected.screenX, projected.screenY, widthPx, Math.min(1, (widthPx - 19) / 35));
+          castCount++;
+        }
       }
     }
 
+    for (let i = castCount; i < this.casts.length; i++) this.casts[i].setVisible(false);
     // Hide any pooled sprites not used this frame.
     for (let i = used; i < this.pool.length; i++) {
       this.pool[i].setVisible(false);

@@ -48,8 +48,8 @@ export function generateSkyTexture(scene: Phaser.Scene): void {
  */
 export function skyColorAt(screenFraction: number): number {
   const t = Math.max(0, screenFraction);
-  if (t < 0.24) return mix(0x235e99, 0x68b7e5, t / 0.24);
-  if (t < 0.36) return mix(0x68b7e5, 0xbde7f8, (t - 0.24) / 0.12);
+  if (t < 0.24) return mix(0x1a517f, 0x62b6e8, t / 0.24);
+  if (t < 0.36) return mix(0x62b6e8, 0xbde7f8, (t - 0.24) / 0.12);
   if (t < 0.46) return mix(0xbde7f8, 0xfffde9, (t - 0.36) / 0.1);
   return mix(0xfffde9, SKY.murk, Math.min(1, (t - 0.46) / 0.15));
 }
@@ -72,7 +72,9 @@ export class SkyRenderer {
   private readonly hazeColors = Array.from({ length: HAZE_STRIPS }, (_, i) =>
     mix(HORIZON_FOG_COLOR, SKY.murk, (i + 0.5) / (HAZE_STRIPS * 2)));
 
-  constructor(scene: Phaser.Scene) {
+  private vistaX?: number;
+
+  constructor(private readonly scene: Phaser.Scene) {
     generateMountainTextures(scene);
     this.sky = scene.add.image(SCREEN_W / 2, SCREEN_H / 2, SKY_TEXTURE_KEY);
     this.sky.setDisplaySize(SCREEN_W + 160, SCREEN_H + 96);
@@ -104,6 +106,11 @@ export class SkyRenderer {
   /** The same curve and lateral-camera parallax used by the road. Clouds and
    * sun stay still, while nearer ridges move more quickly. */
   render(curveOffset: number, camX: number, topScreenY: number, grade = 0): void {
+    // A crest can hide the far bend in one frame. Ease the panorama to its
+    // new bearing to keep the skyline continuous.
+    const dt = Math.min(80, this.scene.game?.loop?.delta ?? 1000 / 60);
+    this.vistaX = this.vistaX === undefined ? curveOffset :
+      this.vistaX + (curveOffset - this.vistaX) * (1 - Math.exp(-dt / 125));
     const pitch = Math.atan(grade) * 140;
     this.details.y = -pitch * 0.7;
     this.sky.y = SCREEN_H / 2 - Math.min(36, pitch * 0.54);
@@ -111,7 +118,7 @@ export class SkyRenderer {
       const layer = MOUNTAIN_LAYERS[i];
       this.mountains[i].y = layer.top - pitch * (0.68 + i * 0.16);
       this.mountains[i].tilePositionX =
-        curveOffset * layer.parallax + camX * layer.parallax * 0.0009;
+        this.vistaX * layer.parallax + camX * layer.parallax * 0.015;
     }
     this.graphics.clear();
     this.drawHazeBand(topScreenY);
@@ -140,7 +147,8 @@ export class SkyRenderer {
       const midpoint = (i + 0.5) / HAZE_STRIPS;
       const y0 = bandTop + (bandBottom - bandTop) * t0;
       const y1 = bandTop + (bandBottom - bandTop) * ((i + 1) / HAZE_STRIPS);
-      this.graphics.fillStyle(this.hazeColors[i], 0.035 + midpoint * midpoint * 0.96);
+      const density = midpoint * midpoint * (3 - 2 * midpoint);
+      this.graphics.fillStyle(this.hazeColors[i], 0.014 + density * 0.986);
       this.graphics.fillRect(-64, y0, SCREEN_W + 128, y1 - y0);
     }
   }

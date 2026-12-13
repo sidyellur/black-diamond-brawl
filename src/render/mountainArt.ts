@@ -1,115 +1,166 @@
 import { paintValley } from './valleyArt';
-import Phaser from 'phaser';
+import type Phaser from 'phaser';
 import { SCREEN_H, SCREEN_W } from '../config';
-import { mix } from './palette';
 
 export const SKY_DETAILS_KEY = 'sky-details-alpine';
 
-/** Power-of-two, seamless strips remain cheap on WebGL's TileSprite path. */
+// Power-of-two seamless strips avoid Phaser's WebGL TileSprite resampling path.
 const RIDGE_WIDTH = 2048;
 export const MOUNTAIN_LAYERS = [
-  { key: 'mountain-far', top: 92, height: 256, parallax: 0.012 },
-  { key: 'mountain-mid', top: 124, height: 256, parallax: 0.026 },
-  { key: 'mountain-near', top: 198, height: 256, parallax: 0.045 }
+  { key: 'mountain-far', top: 131, height: 256, parallax: 0.012 },
+  { key: 'mountain-mid', top: 119, height: 256, parallax: 0.026 },
+  { key: 'mountain-near', top: 202, height: 256, parallax: 0.045 }
 ] as const;
 
-const css = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
+function stream(seed: number): () => number {
+  return () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+}
 
-/** Code-generated alpine artwork, cached once across title/race/restarts.
- * Large irregular facets and directional snow give the peaks a recognisable
- * silhouette; no runtime random calls or per-frame geometry is required. */
+const clamp = (n: number): number => Math.min(1, Math.max(n, 0));
+const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
+const smooth = (t: number): number => t * t * (3 - 2 * t);
+
+/** Periodic value noise. Every octave closes exactly over the width of the
+ * strip. The ridged variant folds valley walls into knife-edged outcrops. */
+function octave(map: Float32Array, width: number, dx: number, dz: number, amplitude: number,
+  random: () => number, ridge: boolean): void {
+  const columns = width / dx;
+  const height = map.length / width;
+  const lattice = Float32Array.from({ length: columns * (Math.ceil(height / dz) + 1) }, () => random() * 2 - 1);
+  const weights = Float32Array.from({ length: dx }, (_, i) => smooth(i / dx));
+  let p = 0;
+  for (let z = 0; z < height; z++) {
+    const base = Math.floor(z / dz) * columns;
+    const v = smooth(z % dz / dz);
+    let a = mix(lattice[base], lattice[base + columns], v);
+    for (let x = 0; x < columns; x++) {
+      const k = base + ((x + 1) % columns);
+      const b = mix(lattice[k], lattice[k + columns], v);
+      for (let i = 0; i < dx; i++) {
+        const n = mix(a, b, weights[i]);
+        map[p++] += amplitude * (ridge ? Math.abs(n) - 0.33 : n);
+      }
+      a = b;
+    }
+  }
+}
+
+// The main massif frames the piste with a broad pass down the centre.
+// The distant range is visible through the gaps between its spurs.
+const FRONT = [[0, 95], [76, 67], [145, 20], [189, 57], [220, 45], [348, 147],
+  [492, 160], [556, 126], [617, 139], [708, 66], [762, 56], [831, 17], [873, 55],
+  [916, 39], [1032, 120], [1200, 136], [1319, 54], [1370, 34], [1410, 72],
+  [1482, 99], [1600, 131], [1680, 87], [1810, 128], [1934, 47], [2048, 95]];
+
+function paintRange(ctx: CanvasRenderingContext2D, far: boolean, random: () => number): void {
+  const width = RIDGE_WIDTH;
+  const height = 256;
+  const rows = far ? 120 : 180;
+  const map = new Float32Array(width * rows);
+  const image = ctx.createImageData(width, height);
+  const pixels = image.data;
+  // Synthesize a small terrain patch in x/depth. The oblique projection
+  // below leaves the steepest faces in silhouette and hides their backs.
+  let knot = 1;
+  for (let x = 0; x < width; x++) {
+    if (x > FRONT[knot][0]) knot++;
+    const [left, a] = FRONT[knot - 1], [right, b] = FRONT[knot];
+    const center = far ? 67 + 14 * Math.cos(x * Math.PI / 64) : mix(a, b, (x - left) / (right - left));
+    const crest = rows * 0.19 + Math.sin(x * Math.PI / 128) * 8 + Math.sin(x * Math.PI / 32) * 2.4;
+    for (let z = 0; z < rows; z++) {
+      const t = (z - crest) / (rows - crest - 1);
+      map[z * width + x] = center + (t < 0 ? -t * 220 : t * (276 - center));
+    }
+  }
+
+  if (far) octave(map, width, 128, 120, 33, random, false);
+  for (let size = 64; size >= 1; size /= 2) {
+    const amount = 0.69 * Math.pow(size, 0.942);
+    octave(map, width, size, size * 2, amount * 0.86, random, true);
+    octave(map, width, size, size, amount * 0.19, random, false);
+  }
+
+  // Spread the spurs out from each summit and bend the gullies down
+  // the fall line. Advect the height field to keep normals consistent.
+  const drift = new Float32Array(width);
+  const row = new Float32Array(width);
+  for (let x = 0; x < width; x++) {
+    const phase = (x - 136) * Math.PI / 128;
+    drift[x] = Math.sin(phase * 0.75) * 0.57 + Math.sin(phase * 1.25) * 0.15;
+  }
+  for (let z = 0; z < rows; z++) {
+    const base = z * width;
+    const slope = z - rows * 0.19;
+    for (let x = 0; x < width; x++) {
+      const pos = x - drift[x] * slope * (1 - slope / 260) + width;
+      const i = Math.floor(pos);
+      row[x] = mix(map[base + i % width], map[base + (i + 1) % width], pos - i);
+    }
+    map.set(row, base);
+  }
+  octave(map, width, 4, 4, 1.55, random, false);
+  octave(map, width, 2, 2, 0.72, random, true);
+  // Scan from left to right along the direction of morning light. The
+  // running light horizon casts long real shadows across adjacent gullies.
+  const mask = width - 1;
+  const top = new Float32Array(width);
+  top.fill(height);
+  for (let z = rows - 2; z >= 1; z--) {
+    const base = z * width;
+    let horizon = +Infinity;
+    for (let x = -384; x < width; x++) {
+      const p = base + (x & mask);
+      const y = Math.max(0, map[p]);
+      horizon = Math.min(y, horizon + 0.54);
+      if (x < 0 || y >= top[x]) continue;
+      const left = map[base + ((x - 1) & mask)], right = map[base + ((x + 1) & mask)];
+      const nx = (right - left) * 0.5;
+      const nz = (map[p + width] - map[p - width]) * 0.5 - 0.56;
+      const inv = 1 / Math.sqrt(1 + nx * nx + nz * nz);
+      const lit = clamp((0.54 - nx + nz * 0.05) * inv) * clamp(1 - (y - horizon) * 0.67);
+      const snow = clamp((inv - 0.51) * 8 + (87 - y) * 0.01 + random() * 0.29);
+      const shadow = 0.42 + inv * 0.41 - nx * inv * 0.1;
+      const baseLight = (55 + 124 * snow) * shadow;
+      const haze = clamp((far ? 0.415 : 0.088) + Math.pow(y / 188, 1.9) * 0.9);
+      const direct = Math.sqrt(lit);
+      const r = mix(mix(baseLight * 0.78, 154 + 142 * snow, direct), 207, haze);
+      const g = mix(mix(baseLight + 15, 144 + 122 * snow, direct), 228, haze);
+      const b = mix(mix(baseLight + 49, 135 + 104 * snow, direct), 244, haze);
+      for (let i = Math.floor(y); i < Math.floor(top[x]); i++) {
+        const q = (i * width + x) * 4;
+        pixels[q] = r; pixels[q + 1] = g; pixels[q + 2] = b;
+        pixels[q + 3] = top[x] === height && i === Math.floor(y) ? (i + 1 - y) * 255 : 255;
+      }
+      top[x] = y;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+
+  // Light scattered by spindrift and ice crystals on the sunward side.
+  ctx.globalCompositeOperation = 'source-atop';
+  const bloom = ctx.createRadialGradient(374, 27, 15, 374, 27, 275);
+  bloom.addColorStop(0, 'rgba(255,252,222,0.83)');
+  bloom.addColorStop(0.39, 'rgba(255,251,228,0.28)');
+  bloom.addColorStop(1, 'rgba(255,252,233,0)');
+  ctx.fillStyle = bloom;
+  ctx.fillRect(0, 0, width, height);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+/** All terrain, clouds and light are generated once per texture manager. */
 export function generateMountainTextures(scene: Phaser.Scene): void {
   generateSkyDetails(scene);
-  const bodies = [0x8ab5d2, 0x5084af, 0x225273];
-  const caps = [0xf6fcff, 0xfffef3, 0xdaeefa];
   MOUNTAIN_LAYERS.forEach((layer, index) => {
     if (scene.textures.exists(layer.key)) return;
     const texture = scene.textures.createCanvas(layer.key, RIDGE_WIDTH, layer.height);
     if (!texture) return;
     const ctx = texture.getContext();
-    const body = bodies[index];
-    const cap = caps[index];
-    const shadow = mix(body, 0x143f68, 0.42);
-    const lit = mix(body, cap, 0.52);
-    let seed = 0x91e3 + index * 0x235;
-    const random = (): number => {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      return seed / 0x100000000;
-    };
-    // Valleys and summits share endpoints; repeating the first valley at the
-    // far edge keeps both geometry and height continuous across the seam.
-    const count = index === 2 ? 6 : 8;
-    // Broad irregular massifs leave quiet sky between memorable summits. Equal
-    // 128px triangles read like wallpaper even with otherwise rich shading.
-    const widths = Array.from({ length: count }, () => 150 + random() * 230);
-    const totalWidth = widths.reduce((sum, width) => sum + width, 0);
-    const valleys = Array.from({ length: count }, () => index === 2 ? 60 + random() * 26 : 100 + random() * 42);
-    let cursor = 0;
-    const polygon = (color: number, points: number[]): void => {
-      ctx.fillStyle = css(color);
-      ctx.beginPath();
-      ctx.moveTo(points[0], points[1]);
-      for (let i = 2; i < points.length; i += 2) ctx.lineTo(points[i], points[i + 1]);
-      ctx.closePath();
-      ctx.fill();
-    };
-    for (let i = 0; i < count; i++) {
-      const step = widths[i] / totalWidth * RIDGE_WIDTH;
-      const left = cursor;
-      const right = left + step;
-      cursor = right;
-      const peakX = left + step * (0.24 + random() * 0.5);
-      const peakY = index === 2 ? 12 + random() * 37 : 3 + random() * 55;
-      const leftY = valleys[i];
-      const rightY = valleys[(i + 1) % count];
-      const foot = peakX + step * (random() - 0.5) * 0.42;
-      // Subdivide each skyline, then fan the outcrops down to the valley.
-      polygon(body, [left, leftY, peakX, peakY, right, rightY, right, 256, left, 256]);
-      for (const side of [-1, 1]) {
-        const end = side < 0 ? left : right;
-        const bottom = side < 0 ? leftY : rightY;
-        const n = Math.ceil(Math.abs(end - peakX) / (index === 2 ? 7 : 17));
-        let x = peakX, y = peakY;
-        for (let j = 1; j <= n; j++) {
-          const t = j === n ? 1 : (j + (random() - 0.5) * 0.78) / n;
-          const nx = peakX + (end - peakX) * t;
-          const ny = peakY + (bottom - peakY) * t
-            - Math.sin(Math.PI * t) * (9 + 7 * Math.sin(t * 12) + 10 * random());
-          const depth = bottom + 35 + random() * 42;
-          const face = index === 2 || side > 0 ? shadow : lit;
-          polygon(face, [x, y, nx, ny, end, 245, foot, 245]);
-          if (index < 2) {
-            const snow = side < 0 ? cap : mix(body, cap, 0.36);
-            const reach = 0.18 + random() * 0.52;
-            const toe = x + (end - x) * reach;
-            const toeY = y + (depth - y) * reach;
-            const ledge = nx + (toe - nx) * 0.46;
-            const ledgeY = ny + (toeY - ny) * 0.52;
-            polygon(snow, [x, y, nx, ny, ledge, ledgeY, ledge - side * 6, ledgeY - 5,
-              toe, toeY, x + (toe - x) * 0.28, y + (toeY - y) * 0.48]);
-            if (reach > 0.46) {
-              polygon(side < 0 ? body : lit, [x, y, ledge - side * 8, ledgeY + 4, toe, toeY]);
-            }
-          } else {
-            // Distant spruce line, baked into the nearest scrolling layer.
-            for (let k = 0; k < 4; k++) {
-              const px = x + (nx - x) * k / 4;
-              const py = y + (ny - y) * k / 4;
-              polygon(shadow, [px - 3, py + 5, px, py - random() * 12, px + 3, py + 5]);
-            }
-          }
-          x = nx;
-          y = ny;
-        }
-      }
-    }
-    ctx.globalCompositeOperation = 'source-atop';
-    const mist = ctx.createLinearGradient(0, 0, 0, [155, 150, 95][index]);
-    mist.addColorStop(0, 'rgba(213,239,255,0)');
-    mist.addColorStop(1, index === 2 ? '#bbd7e7' : '#d0ebf9');
-    ctx.fillStyle = mist;
-    ctx.fillRect(0, 0, RIDGE_WIDTH, layer.height);
-    if (index === 2) paintValley(ctx, RIDGE_WIDTH, random);
+    const random = stream(0x91e3 + index * 0x235);
+    if (index < 2) paintRange(ctx, index === 0, random);
+    else paintValley(ctx, RIDGE_WIDTH, random);
     texture.refresh();
   });
 }
@@ -119,30 +170,36 @@ function generateSkyDetails(scene: Phaser.Scene): void {
   const texture = scene.textures.createCanvas(SKY_DETAILS_KEY, SCREEN_W, SCREEN_H);
   if (!texture) return;
   const ctx = texture.getContext();
-  const x = 310, y = 119;
-  const glow = ctx.createRadialGradient(x, y, 14, x, y, 165);
-  glow.addColorStop(0, '#fffef1');
-  glow.addColorStop(0.28, 'rgba(255,252,224,0.53)');
-  glow.addColorStop(1, 'rgba(223,248,255,0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
-  ctx.fillStyle = '#fffff6';
-  ctx.beginPath();
-  ctx.arc(x, y, 19, 0, Math.PI * 2);
-  ctx.fill();
-  // Windswept ribbons of cirrus catch the first light.
-  for (const [cx, cy, width] of [[40, 89, 190], [170, 143, 174], [383, 99, 160],
-    [605, 122, 201], [761, 84, 198], [844, 153, 131]]) {
-    for (let i = 0; i < 4; i++) {
-      const u = cx + 27 * Math.sin(i * 7), v = cy + i * 4;
-      ctx.fillStyle = i === 3 ? '#f6fcff' : 'rgba(246,253,255,0.42)';
-      ctx.beginPath();
-      ctx.moveTo(u, v);
-      ctx.lineTo(u + width * 0.55, v - 5);
-      ctx.lineTo(u + width, v - 7);
-      ctx.lineTo(u + width * 0.44, v - (i === 3 ? 2 : -1));
-      ctx.fill();
+  const random = stream(120);
+  const width = 1024, height = 250;
+  const cloud = new Float32Array(width * height);
+  for (let size = 128; size >= 2; size /= 2) {
+    octave(cloud, width, size, Math.max(2, size / 4), Math.sqrt(size) * 0.07, random, false);
+  }
+  const image = ctx.createImageData(width, height);
+  const p = image.data;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      const a = clamp(cloud[i] + y / 600 - 0.31);
+      p[4 * i] = 254; p[4 * i + 1] = 253; p[4 * i + 2] = 250;
+      p[4 * i + 3] = a * 205;
     }
   }
+  ctx.putImageData(image, 0, 0);
+
+  const x = 310, y = 151;
+  const glow = ctx.createRadialGradient(x, y, 5, x, y, 248);
+  glow.addColorStop(0, '#ffffed');
+  glow.addColorStop(0.05, 'rgba(255,255,227,0.89)');
+  glow.addColorStop(0.2, 'rgba(255,248,207,0.55)');
+  glow.addColorStop(0.52, 'rgba(255,248,225,0.23)');
+  glow.addColorStop(1, 'rgba(232,248,255,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
+  ctx.fillStyle = '#fffffc';
+  ctx.beginPath();
+  ctx.arc(x, y, 14, 0, Math.PI * 2);
+  ctx.fill();
   texture.refresh();
 }

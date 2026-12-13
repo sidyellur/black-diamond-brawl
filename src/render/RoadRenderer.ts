@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { SnowGrain } from './SnowGrain';
 import { CHUTE_FUNNEL_SEGMENTS, DRAW_DISTANCE, SCREEN_H, SCREEN_W, SEGMENT_LENGTH } from '../config';
 import { Segment } from '../track/segment';
 import { MountainTheme, themeAtSegment } from '../track/mountain';
@@ -18,10 +19,9 @@ const OFF_PISTE_LIGHT = SNOW.offPiste;
 
 
 // A sculpted shoulder, with sparse marker poles instead of a highway curb.
-const EDGE_WIDTH_RATIO = 1.012;
 const THEMES: readonly MountainTheme[] = ['forest', 'ridge', 'bowl'];
 const THEME_INDEX: Record<MountainTheme, number> = { forest: 0, ridge: 1, bowl: 2 };
-const BANK_WIDTH: Record<MountainTheme, number> = { forest: 1.13, ridge: 1.08, bowl: 1.72 };
+const BANK_WIDTH: Record<MountainTheme, number> = { forest: 1.23, ridge: 1.28, bowl: 1.62 };
 const SURFACE_BANDS = 16;
 
 /** How far the off-piste fill overshoots each screen edge. The world is drawn
@@ -29,12 +29,6 @@ const SURFACE_BANDS = 16;
  *  impact translates the whole view and would otherwise reveal the black page
  *  behind the canvas along one edge. */
 const SHAKE_BLEED_PX = 48;
-
-/** How many near segments get corduroy grooming lines. Past this the lines are
- *  sub-pixel and read as shimmer rather than texture — the Nyquist limit, and
- *  the reason this is capped rather than drawn to the horizon. */
-const CORDUROY_SEGMENTS = 18;
-const CORDUROY_LINES = 9;
 
 /** Powder is read through its stipple: flecks scattered across each segment on
  *  a world-anchored hash (so they scroll with the road and never swim), dense
@@ -119,8 +113,8 @@ interface SurfaceShades {
   offPiste: number;
   bankLit: number;
   bankShadow: number;
+  drift: number;
   seam: number;
-  corduroy: number;
   terrain: number;
   powder: number;
   powderSeam: number;
@@ -144,9 +138,10 @@ interface SurfaceShades {
  */
 export class RoadRenderer {
   private readonly graphics: Phaser.GameObjects.Graphics;
+  private readonly grain?: SnowGrain;
   private lastFogColor = -1;
   private readonly shades: SurfaceShades[] = Array.from({ length: DRAW_DISTANCE * SURFACE_BANDS * THEMES.length }, () => ({
-    snow: 0, offPiste: 0, bankLit: 0, bankShadow: 0, seam: 0, corduroy: 0, terrain: 0,
+    snow: 0, offPiste: 0, bankLit: 0, bankShadow: 0, drift: 0, seam: 0, terrain: 0,
     powder: 0, powderSeam: 0, powderFleck: 0, powderSpark: 0, powderEdge: 0,
     ice: 0, iceSeam: 0, iceStreak: 0, iceSheen: 0, iceEdge: 0, chuteZone: 0, chuteLine: 0
   }));
@@ -171,20 +166,23 @@ export class RoadRenderer {
 
   constructor(scene: Phaser.Scene) {
     this.graphics = scene.add.graphics();
+    if (scene.textures) this.grain = new SnowGrain(scene);
   }
 
   /** See `SkyRenderer.displayObjects`. */
   get displayObjects(): Phaser.GameObjects.GameObject[] {
-    return [this.graphics];
+    return this.grain ? [this.graphics, this.grain.image] : [this.graphics];
   }
 
   /** Sets the road graphics' render depth (design-spec §3.6 render order). */
   setDepth(depth: number): void {
     this.graphics.setDepth(depth);
+    this.grain?.image.setDepth(depth + 2);
   }
 
   render(track: Segment[], camX: number, camY: number, camZ: number, fogColor: number): RenderResult {
     this.graphics.clear();
+    this.grain?.begin();
     this.prepareShades(fogColor);
     this.markerCount = 0;
     this.chutePoleCount = 0;
@@ -198,6 +196,7 @@ export class RoadRenderer {
     let farCurveOffset = 0;
 
     if (track.length === 0) {
+      this.grain?.finish();
       return { clippedSegments, drawnSegments, topScreenY, farCurveOffset };
     }
 
@@ -317,6 +316,8 @@ export class RoadRenderer {
       near.screenY = Math.round(near.screenY);
       far.screenY = Math.round(far.screenY);
 
+      if (far.screenY > SCREEN_H + SHAKE_BLEED_PX || far.screenY === near.screenY) continue;
+
       // Off-piste fills the full screen width behind the road (unaffected by
       // the curve offset).
       // Off-piste bleeds past both screen edges so a camera shake on impact
@@ -327,40 +328,31 @@ export class RoadRenderer {
         colors.offPiste
       );
 
-      // Ridge rock faces hug the narrow snow spine; bowl walls curve far
-      // outward into a wide amphitheatre. Only scenery changes width: poles,
-      // lane centres, road projection and collision still agree exactly.
-      if (theme !== 'forest' && i < 55) {
-        const outer = theme === 'ridge' ? 2.4 + Math.sin(segIndex * 0.12) * 0.25 : 2.3;
-        const inner = theme === 'ridge' ? bankWidth : 1.85;
-        for (const side of [-1, 1]) {
-          this.fillTrapezoid(
-            near.screenX + side * near.screenW * inner,
-            near.screenX + side * near.screenW * outer, near.screenY,
-            far.screenX + side * far.screenW * inner,
-            far.screenX + side * far.screenW * outer, far.screenY,
-            colors.terrain
-          );
+      // Wind-blown snowbanks form a broken silhouette along the run.
+      // Adjacent segments share exactly the same sample at the join.
+      if (i < 50) {
+        for (let side = -1; side <= 1; side += 2) {
+          const nearEdge = near.screenX + side * near.screenW;
+          const farEdge = far.screenX + side * far.screenW;
+          if (side < 0 ? Math.max(nearEdge, farEdge) < -SHAKE_BLEED_PX
+            : Math.min(nearEdge, farEdge) > SCREEN_W + SHAKE_BLEED_PX) continue;
+          const width0 = bankWidth - 1 + 0.14 * Math.sin(segIndex * 0.21 + side * 1.4);
+          const width1 = bankWidth - 1 + 0.14 * Math.sin((segIndex + 1) * 0.21 + side * 1.4);
+          const n = near.screenW * side * width0, f = far.screenW * side * width1;
+          const split0 = 0.5 + Math.sin(segIndex * 0.54 + side) * 0.32;
+          const split1 = 0.5 + Math.sin((segIndex + 1) * 0.54 + side) * 0.32;
+          const bank0 = nearEdge + n * split0, bank1 = farEdge + f * split1;
+          this.fillTrapezoid(nearEdge, bank0, near.screenY, farEdge, bank1, far.screenY,
+            side === -1 ? colors.bankShadow : colors.drift);
+          this.fillTrapezoid(bank0, nearEdge + n, near.screenY, bank1, farEdge + f, far.screenY,
+            side === -1 ? colors.drift : colors.bankShadow);
+          this.fillTrapezoid(bank0, bank0 + n * 0.15, near.screenY, bank1, bank1 + f * 0.15, far.screenY, colors.bankLit);
+          // Shadowed apron beyond the shoulder on the exposed ridge.
+          if (theme === 'ridge') {
+            this.fillTrapezoid(nearEdge + n, nearEdge + n * 3.2, near.screenY,
+              farEdge + f, farEdge + f * 3.2, far.screenY, colors.terrain);
+          }
         }
-      }
-
-      // Sculpted snow shoulders: their light and shadow make the playable
-      // boundary legible without turning the mountain into a striped highway.
-      if (i < 45) {
-        this.fillTrapezoid(
-          near.screenX - near.screenW * bankWidth,
-          near.screenX - near.screenW * EDGE_WIDTH_RATIO, near.screenY,
-          far.screenX - far.screenW * bankWidth,
-          far.screenX - far.screenW * EDGE_WIDTH_RATIO, far.screenY,
-          colors.bankLit
-        );
-        this.fillTrapezoid(
-          near.screenX + near.screenW * EDGE_WIDTH_RATIO,
-          near.screenX + near.screenW * bankWidth, near.screenY,
-          far.screenX + far.screenW * EDGE_WIDTH_RATIO,
-          far.screenX + far.screenW * bankWidth, far.screenY,
-          colors.bankShadow
-        );
       }
 
       const powder = segment.surface === 'powder';
@@ -409,38 +401,10 @@ export class RoadRenderer {
         }
       }
 
-      // Broken bands of reflected sunlight stay fixed to the packed snow.
-      if (!powder && !ice && i < 27) {
-        const light = this.graphics;
-        for (let k = 0; k < 6; k++) {
-          const v = hash01(segIndex, k);
-          const w = near.screenW + (far.screenW - near.screenW) * v;
-          const u = hash01(segIndex, k + 9) - 0.5;
-          const x = near.screenX + (far.screenX - near.screenX) * v + w * (u - 0.34);
-          const y = near.screenY + (far.screenY - near.screenY) * v;
-          light.fillStyle(k % 2 ? 0xb6d8ef : 0xffffff, (0.5 - Math.abs(u)) * 0.5);
-          light.fillTriangle(x, y, x + w * 0.21, y - 1, x + w * 0.08, y + w * 0.009);
-        }
-      }
-
-      // Groomer corduroy — the parallel ridges a piste basher leaves. Drawn
-      // only for the nearest segments: beyond that the lines fall below a
-      // pixel and turn into shimmer, and drawing them the whole way would add
-      // ~800 fill paths a frame on top of the existing ~300 for no visible
-      // gain. This is a LOD, not a shortcut.
-      if (!powder && !ice && i < CORDUROY_SEGMENTS && segIndex % 2 === 0) {
-        const groove = colors.corduroy;
-        for (let g = 1; g < CORDUROY_LINES; g++) {
-          const t = g / CORDUROY_LINES - 0.5;
-          this.fillTrapezoid(
-            near.screenX + t * near.screenW * 2 - 1, near.screenX + t * near.screenW * 2 + 1, near.screenY,
-            far.screenX + t * far.screenW * 2 - 0.5, far.screenX + t * far.screenW * 2 + 0.5, far.screenY,
-            groove
-          );
-        }
-      }
+      if (!ice && !powder) this.grain?.strip(near, far, segIndex);
     }
 
+    this.grain?.finish();
     this.drawMarkers();
     this.drawChutePoles();
     return { clippedSegments, drawnSegments, topScreenY, farCurveOffset };
@@ -604,11 +568,11 @@ export class RoadRenderer {
           const variation = band / (SURFACE_BANDS - 1);
           colors.snow = mix(mix(SNOW_LIGHT, SNOW_DARK, variation * 0.32), fogColor, fog);
           colors.offPiste = mix(mix(offPiste, 0x729abf, 0.23 + variation * 0.24), fogColor, fog);
-          colors.bankLit = mix(0xfffef4, fogColor, fog);
-          colors.bankShadow = mix(SNOW.shadow, fogColor, fog);
+          colors.bankLit = mix(0xfcfcf6, fogColor, fog);
+          colors.drift = mix(0xd1dfee, fogColor, fog);
+          colors.bankShadow = mix(0x92accc, fogColor, fog);
           colors.terrain = mix(terrain, fogColor, fog);
           colors.seam = mix(colors.snow, SNOW.shadow, 0.22 * Math.max(0, 1 - i / 42));
-          colors.corduroy = mix(colors.snow, SNOW.shadow, 0.16 * Math.max(0, 1 - i / CORDUROY_SEGMENTS));
           colors.powder = mix(mix(SNOW.powder, SNOW.powderAlt, variation * 0.45), fogColor, fog);
           colors.powderSeam = mix(colors.powder, SNOW.shadow, 0.09 * Math.max(0, 1 - i / 42));
           colors.powderFleck = mix(SNOW.powderFleck, fogColor, Math.min(0.9, fog * 1.1));

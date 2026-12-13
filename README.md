@@ -10,7 +10,11 @@ It runs in any modern browser, on a computer or a phone. Nothing to install and 
 
 On a phone, turn it to landscape. On an iPhone you can tap Share → Add to Home Screen in Safari to get a full-screen icon.
 
-## What you do
+## Summit 3D
+
+Choose **Summit 3D** or press **R** for a continuous 1.2 km descent with four rivals. Carve through orange gates, line up blue ramps and try to land a spinning grab. After you finish, **Best Moment** replays a highlight in slow motion. [See the Summit controls](docs/GUIDE.md#summit-3d). This mode requires WebGL 2.
+
+## Classic races
 
 - **Race** four rivals down a different mountain every time, or replay one with its seed.
 - **Fight.** Hit rivals to stagger them, counter their attacks, or shove them into rocks and trees.
@@ -21,9 +25,9 @@ On a phone, turn it to landscape. On an iPhone you can tap Share → Add to Home
 - **Read the terrain:** powder slows you unless you jump it, ice makes you slide, and the tree chute squeezes everyone into three lanes.
 - **Mind the trees.** The first one is a heavy crash. The second ends your run.
 
-There are six modes including Trick Park (six jumps with medals for perfect grabs), Drop In (a quick race), Practice, a three-race Cup where rivals hold grudges, a Daily Run everyone shares, and a Locker of unlockable boards and jackets.
+The classic modes include Big Air (six cliff jumps), Trick Park (six jumps with medals for perfect grabs), Drop In (a quick race), Practice, a three-race Cup where rivals hold grudges, a Daily Run everyone shares, and a Locker of unlockable boards and jackets.
 
-## Controls
+## Classic controls
 
 | Action | Keyboard | Touch |
 | --- | --- | --- |
@@ -49,4 +53,4 @@ npm run dev    # opens the game locally
 - [Full guide](docs/GUIDE.md): every mode, mechanic and rule in detail, plus how the game is tested.
 - [iPhone app build](docs/IPHONE.md): the same game as a native offline app, built with Xcode.
 
-Built with Phaser 3, TypeScript and Vite. All art and sound are original and generated in code.
+Built with Phaser 3, Three.js, TypeScript and Vite. All art and sound are original and generated in code.

@@ -32,7 +32,7 @@ const step = async (label, fn) => {
 const MIME = {
   '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript',
   '.css': 'text/css', '.json': 'application/json', '.png': 'image/png',
-  '.svg': 'image/svg+xml', '.map': 'application/json'
+  '.svg': 'image/svg+xml', '.webp': 'image/webp', '.map': 'application/json'
 };
 
 /** Serves `dist/` so the smoke test runs against the real production build. */
@@ -72,7 +72,7 @@ try {
   await step('interrupted mobile audio recovery', () => run('node', ['--import', 'tsx', 'scripts/verifyAudioRecovery.ts']));
   await step('native and browser storage', () => run('node', ['--import', 'tsx', 'scripts/verifyStorage.ts']));
   await step('persistent records', () => run('node', ['scripts/verifyRecords.mjs']));
-  for (const script of ['verifyBigAir', 'verifyFreestyle', 'verifySkillCombat', 'verifyPersonalities', 'verifyMountains', 'verifyProgression', 'verifyGhosts', 'verifyPractice', 'verifyNaturalRaceDriver', 'verifyBoost', 'verifyTreeStrikes', 'verifyStagger', 'verifyShove', 'verifyStrike', 'verifyPickups', 'verifyGrudges', 'verifyPowder', 'verifyIce', 'verifyChute', 'verifyFeel', 'verifySteerZones', 'verifyFlames']) {
+  for (const script of ['verifySummit', 'verifyBigAir', 'verifyFreestyle', 'verifySkillCombat', 'verifyPersonalities', 'verifyMountains', 'verifyProgression', 'verifyGhosts', 'verifyPractice', 'verifyNaturalRaceDriver', 'verifyBoost', 'verifyTreeStrikes', 'verifyStagger', 'verifyShove', 'verifyStrike', 'verifyPickups', 'verifyGrudges', 'verifyPowder', 'verifyIce', 'verifyChute', 'verifyFeel', 'verifySteerZones', 'verifyFlames']) {
     await step(script, () => run('node', ['--import', 'tsx', `scripts/${script}.ts`]));
   }
   await step('course solvability', () => run('npm', ['run', 'verify:solvability']));
@@ -90,6 +90,7 @@ try {
     const failures = [];
     for (const [label, script] of [
       ['visual smoke test', 'scripts/smokeTest.mjs'],
+      ['Summit 3D keyboard, touch and classic fallback', 'scripts/verifySummitBrowser.mjs'],
       ['browser controls and replay acceptance', 'scripts/browserAcceptance.mjs'],
       ['WebKit iPhone acceptance', 'scripts/mobileAcceptance.mjs'],
       ['expanded gameplay acceptance', 'scripts/expansionAcceptance.mjs'],
