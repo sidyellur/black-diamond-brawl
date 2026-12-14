@@ -144,7 +144,9 @@ export class SummitRun {
     this.hazards = hazardsFor(seed);
   }
   get rank() {
-    return 1 + this.racers.filter((r) => r.id && (r.finish > 0 || r.d > this.player.d)).length;
+    let rank = 1;
+    for (const r of this.racers) if (r.id && (r.finish > 0 || r.d > this.player.d)) rank++;
+    return rank;
   }
   get target(): Racer | null {
     return this.player.grind ? null : checkTarget(this);

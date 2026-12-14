@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { mulberry32 } from '../track/prng';
-import { center, gates, height, LENGTH, lips, smooth, type Gate } from './course';
+import { center, gates, height, LENGTH, lips, smooth } from './course';
 
 // Two scales of groomer ridges, old board lines and wind scours. A tiled
 // surface in metre coordinates keeps texture travelling past the boots.
@@ -10,19 +10,45 @@ function snowMap() {
   const c = canvas.getContext('2d')!;
   const rng = mulberry32(6566);
   const frame = c.createImageData(1024, 1024);
-  for (let y = 0; y < 1024; y++)
+  // Separate the column and row phases with the angle addition identities.
+  // The million pixels now need only a few thousand trig calls at startup.
+  function wave(phase: (k: number) => number) {
+    const sin = new Float64Array(1024),
+      cos = new Float64Array(1024);
+    for (let x = 0; x < 1024; x++) {
+      const a = phase((x * Math.PI) / 512);
+      sin[x] = Math.sin(a);
+      cos[x] = Math.cos(a);
+    }
+    return { sin, cos };
+  }
+  const ridge = wave((k) => 128 * k + Math.cos(7 * k) * 0.5);
+  const grain = wave((k) => 19 * k);
+  const ripple = wave((k) => 24 * k);
+  for (let y = 0; y < 1024; y++) {
+    const t = (y * Math.PI) / 512;
+    const a = 0.3 * Math.sin(t * 2),
+      b = Math.sin(4 * t);
+    const ca = Math.cos(a),
+      sa = Math.sin(a),
+      cb = Math.cos(b),
+      sb = Math.sin(b),
+      ct = Math.cos(t),
+      st = Math.sin(t);
     for (let x = 0; x < 1024; x++) {
       const i = 4 * (y * 1024 + x);
-      const k = (x * Math.PI) / 512,
-        t = (y * Math.PI) / 512;
-      const ridge = Math.sin(128 * k + Math.cos(7 * k) * 0.5 + 0.3 * Math.sin(t * 2));
       const f =
-        223 + 6 * ridge + 5 * Math.sin(19 * k + Math.sin(4 * t)) + 5 * Math.cos(24 * k - t) + 25 * (rng() - 0.5);
+        223 +
+        6 * (ridge.sin[x] * ca + ridge.cos[x] * sa) +
+        5 * (grain.sin[x] * cb + grain.cos[x] * sb) +
+        5 * (ripple.cos[x] * ct + ripple.sin[x] * st) +
+        25 * (rng() - 0.5);
       frame.data[i] = f - 4;
       frame.data[i + 1] = f - 1;
       frame.data[i + 2] = f;
       frame.data[i + 3] = 255;
     }
+  }
   c.putImageData(frame, 0, 0);
   for (let i = 0; i < 19; i++) {
     const mid = 1024 * rng(),
@@ -55,10 +81,12 @@ function ground(root: T.Group) {
   // Stream a window of 60 m patches. A replay or finish orbit can see
   // 232 m on either side. Nine slots cover that span including partial
   // patches at the ends. The active run never allocates new geometry.
-  const cols = xs.length;
+  const cols = xs.length,
+    rowCount = 81;
+  const offPiste = xs.map((x) => smooth(11, 19, Math.abs(x)));
   function rows(step: number) {
     const indices: number[] = [];
-    for (let j = step; j <= 80; j += step)
+    for (let j = step; j < rowCount; j += step)
       for (let i = 1; i < cols; i++) {
         const k = j * cols + i,
           prev = k - step * cols;
@@ -69,7 +97,7 @@ function ground(root: T.Group) {
   const nearIndex = rows(1),
     farIndex = rows(4);
   const attribute = (size: number) =>
-    new T.BufferAttribute(new Float32Array(cols * 81 * size), size).setUsage(T.DynamicDrawUsage);
+    new T.BufferAttribute(new Float32Array(cols * rowCount * size), size).setUsage(T.DynamicDrawUsage);
   const slots = Array.from({ length: 9 }, () => {
     const near = new T.BufferGeometry().setIndex(nearIndex);
     const far = new T.BufferGeometry().setIndex(farIndex);
@@ -81,16 +109,52 @@ function ground(root: T.Group) {
       geometry.setAttribute('color', color);
       geometry.setAttribute('uv', uv);
     }
-    near.setAttribute('normal', attribute(3));
-    far.setAttribute('normal', near.attributes.normal);
+    const normal = attribute(3);
+    near.setAttribute('normal', normal);
+    far.setAttribute('normal', normal);
     const mesh = new T.Mesh(near, mat);
     mesh.receiveShadow = true;
     root.add(mesh);
-    return { mesh, near, far, position, color, uv, start: -Infinity };
+    return { mesh, near, far, position, color, uv, normal, start: -Infinity, row: 0 };
   });
-  function populate(slot: (typeof slots)[number], start: number) {
+  // Match computeVertexNormals' area weighting and triangle order, but only
+  // process newly built strips. The final row still needs faces from the
+  // next batch, so leave it unnormalized until that batch is available.
+  const cb = new T.Vector3(),
+    ab = new T.Vector3();
+  function normals(slot: (typeof slots)[number], end: number) {
+    const p = slot.position.array,
+      n = slot.normal.array;
+    n.fill(0, slot.row * cols * 3, end * cols * 3);
+    const start = Math.max(0, slot.row - 1);
+    const stride = (cols - 1) * 6;
+    const ix = nearIndex.array;
+    for (let i = start * stride; i < (end - 1) * stride; i += 3) {
+      const a = ix[i] * 3,
+        b = ix[i + 1] * 3,
+        c = ix[i + 2] * 3;
+      cb.set(p[c] - p[b], p[c + 1] - p[b + 1], p[c + 2] - p[b + 2]);
+      ab.set(p[a] - p[b], p[a + 1] - p[b + 1], p[a + 2] - p[b + 2]);
+      cb.cross(ab);
+      for (let j = i; j < i + 3; j++) {
+        const v = ix[j] * 3;
+        n[v] += cb.x;
+        n[v + 1] += cb.y;
+        n[v + 2] += cb.z;
+      }
+    }
+    const limit = (end === rowCount ? end : end - 1) * cols * 3;
+    for (let v = start * cols * 3; v < limit; v += 3) cb.fromArray(n, v).normalize().toArray(n, v);
+  }
+  function populate(slot: (typeof slots)[number], start: number, budget: number) {
+    if (slot.start !== start) {
+      slot.start = start;
+      slot.row = 0;
+    }
+    if (slot.row === rowCount) return;
     const { position, color, uv, near, far } = slot;
-    for (let j = 0; j <= 80; j++) {
+    const end = Math.min(rowCount, slot.row + budget);
+    for (let j = slot.row; j < end; j++) {
       const d = start + j * 0.75,
         mid = center(d);
       for (let i = 0; i < cols; i++) {
@@ -103,29 +167,37 @@ function ground(root: T.Group) {
         const mottling =
           Math.sin(1.12 * x + 0.3 * d) * Math.cos(x * 0.7 - d * 0.31) + 0.55 * Math.sin(x * 4.7 + d * 0.6);
         const powder = smooth(9.5, 13, a + 0.65 * mottling);
-        const offpiste = smooth(11, 19, a);
+        const offpiste = offPiste[i];
         const light =
           0.92 + 0.021 * mottling + 0.04 * Math.sin(0.36 * x + 0.063 * d) + 0.11 * powder - 0.23 * offpiste;
         color.setXYZ(k, light * 0.97, light, light * (1.04 + 0.07 * offpiste));
       }
     }
-    position.needsUpdate = color.needsUpdate = uv.needsUpdate = true;
-    near.computeVertexNormals();
+    normals(slot, end);
+    slot.row = end;
+    if (end < rowCount) return;
+    position.needsUpdate = color.needsUpdate = uv.needsUpdate = slot.normal.needsUpdate = true;
     near.computeBoundingSphere();
     far.boundingSphere = near.boundingSphere;
-    slot.start = start;
   }
   return (d: number, rear: number) => {
     for (const slot of slots) slot.mesh.visible = false;
     const first = Math.max(-1, Math.floor((d - rear) / 60));
-    for (let i = first; i * 60 < d + 232; i++) {
+    let i = first;
+    for (; i * 60 < d + 232; i++) {
       const slot = slots[(i + 1) % slots.length];
       const start = i * 60,
         distance = start - d;
-      if (slot.start !== start) populate(slot, start);
+      // Starts, restarts and replay seeks can jump to any part of the run.
+      populate(slot, start, rowCount);
       slot.mesh.visible = true;
       slot.mesh.geometry = distance < 51 && distance > -100 ? slot.near : slot.far;
     }
+    // Build the next patch entirely offscreen. Even at the 31 m/s speed cap
+    // and 100 ms frame clamp there are at least 19 frames per 60 m. Reserve
+    // all visible slots when looking uphill during a replay or finish orbit.
+    if (i - first < slots.length && i * 60 < LENGTH + 232)
+      populate(slots[(i + 1) % slots.length], i * 60, 5);
   };
 }
 
@@ -152,61 +224,98 @@ function cloth(text: string, long = false, split = false) {
   return new T.MeshBasicMaterial({ map, side: T.DoubleSide });
 }
 
+const FRONT = 144, ORBIT_REAR = 232;
+type Marker = { d: number; matrix: T.Matrix4; cleared?: boolean };
+
+// Keep one draw per visible material. The GPU buffers only need to hold
+// the busiest window, including the uphill view in the finish orbit.
+function markerBatch(root: T.Group, shape: T.BufferGeometry, parts: Marker[], material: T.Material, clear?: T.Material) {
+  parts.sort((a, b) => a.d - b.d);
+  let capacity = 0;
+  for (let i = 0, j = 0; i < parts.length; i++) {
+    while (parts[i].d - parts[j].d >= FRONT + ORBIT_REAR) j++;
+    capacity = Math.max(capacity, i - j + 1);
+  }
+  const make = (mat: T.Material) => {
+    const mesh = new T.InstancedMesh(shape, mat, capacity);
+    mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    mesh.visible = false;
+    root.add(mesh);
+    return mesh;
+  };
+  const normal = make(material), passedFlags = clear && make(clear);
+  const batches = passedFlags ? [normal, passedFlags] : [normal];
+  let first = 0, end = 0;
+  return (near: number, far: number, passed: Set<number>) => {
+    // Both ends move backwards on restart, rewind or a switch into replay.
+    const prevFirst = first, prevEnd = end;
+    while (first && parts[first - 1].d > near) first--;
+    while (first < parts.length && parts[first].d <= near) first++;
+    while (end && parts[end - 1].d >= far) end--;
+    while (end < parts.length && parts[end].d < far) end++;
+    let changed = first !== prevFirst || end !== prevEnd;
+    if (passedFlags) {
+      for (let i = first; i < end; i++) {
+        const part = parts[i], cleared = passed.has(part.d);
+        if (part.cleared !== cleared) changed = true;
+        part.cleared = cleared;
+      }
+    }
+    if (!changed) return;
+    for (const mesh of batches) mesh.count = 0;
+    for (let i = first; i < end; i++) {
+      const part = parts[i];
+      const mesh = part.cleared && passedFlags ? passedFlags : normal;
+      mesh.setMatrixAt(mesh.count++, part.matrix);
+    }
+    for (const mesh of batches) {
+      mesh.visible = mesh.count > 0;
+      mesh.boundingSphere = null;
+      mesh.instanceMatrix.needsUpdate = mesh.visible;
+    }
+  };
+}
+
 export class Snow {
   readonly root = new T.Group();
-  private readonly markers: { d: number; group: T.Group }[] = [];
-  private readonly arches: { g: Gate; flags: T.Mesh[] }[] = [];
-  private readonly flag = cloth('◆  B D B');
-  private readonly clear = new T.MeshBasicMaterial({ color: 0x76ffe2, side: T.DoubleSide });
-  private readonly leg = new T.MeshStandardMaterial({ color: 0x14212b });
-  private readonly blue = new T.MeshBasicMaterial({ color: 0x0b79ba });
-  private readonly orange = new T.MeshBasicMaterial({ color: 0xff5917 });
-  private readonly box = new T.BoxGeometry();
-  private readonly plane = new T.PlaneGeometry(1, 1);
+  private readonly markers: ReturnType<typeof markerBatch>[] = [];
   private readonly updateGround = ground(this.root);
   constructor() {
+    const box = new T.BoxGeometry(), plane = new T.PlaneGeometry(1, 1);
+    const posts: Marker[] = [], blue: Marker[] = [], orange: Marker[] = [], flags: Marker[] = [], jumps: Marker[] = [];
+    const transform = new T.Object3D();
+    const place = (parts: Marker[], d: number, x: number, y: number, w: number, h: number, l = 1, yaw = 0) => {
+      transform.scale.set(w, h, l);
+      transform.position.set(x, y, -d);
+      transform.rotation.y = yaw;
+      transform.updateMatrix();
+      parts.push({ d, matrix: transform.matrix.clone() });
+    };
     for (const g of gates) {
-      const group = this.group(g.d),
-        flags: T.Mesh[] = [];
       for (const side of [-1, 1]) {
         const x = g.x + side * g.half,
           y = height(x, g.d);
-        this.bar(group, this.leg, x, y + 1.25, g.d, 0.065, 3, 0.065);
-        const panel = new T.Mesh(this.plane, this.flag);
-        panel.scale.set(0.54, 2.16, 1);
-        panel.position.set(x + side * 0.28, y + 1.62, -g.d);
-        panel.rotation.y = side * 0.14;
-        group.add(panel);
-        flags.push(panel);
-        this.bar(group, this.orange, x, y + 0.18, g.d, 0.13, 0.55, 0.13);
+        place(posts, g.d, x, y + 1.25, 0.065, 3, 0.065);
+        place(flags, g.d, x + side * 0.28, y + 1.62, 0.54, 2.16, 1, side * 0.14);
+        place(orange, g.d, x, y + 0.18, 0.13, 0.55, 0.13);
       }
-      this.arches.push({ g, flags });
     }
     // Low blue whiskers mark the boundary between packed snow and powder.
     for (let d = 8; d < LENGTH; d += 22) {
-      const group = this.group(d);
       for (const side of [-1, 1]) {
         const x = center(d) + side * 11.5,
           y = height(x, d);
-        this.bar(group, this.leg, x, y + 0.45, d, 0.06, 1.15, 0.06);
-        this.bar(group, this.blue, x, y + 0.93, d, 0.105, 0.43, 0.105);
+        place(posts, d, x, y + 0.45, 0.06, 1.15, 0.06);
+        place(blue, d, x, y + 0.93, 0.105, 0.43, 0.105);
       }
     }
-    const jump = cloth('AIR  ↑');
+    const edge = new T.Object3D();
     for (const lip of lips) {
-      const group = this.group(lip.d);
-      const edges = new T.InstancedMesh(this.box, this.blue, 26);
-      const edge = new T.Object3D();
-      edges.count = 0;
-      group.add(edges);
       for (const side of [-1, 1]) {
         const x = lip.x + side * 3,
           y = height(x, lip.d);
-        this.bar(group, this.leg, x, y + 1.2, lip.d, 0.075, 3.55, 0.075);
-        const flag = new T.Mesh(this.plane, jump);
-        flag.scale.set(0.66, 2.5, 1);
-        flag.position.set(x + side * 0.34, y + 1.65, -lip.d);
-        group.add(flag);
+        place(posts, lip.d, x, y + 1.2, 0.075, 3.55, 0.075);
+        place(jumps, lip.d, x + side * 0.34, y + 1.65, 0.66, 2.5);
         for (let k = 0; k < 13; k++) {
           const d = lip.d - k * 0.75;
           const a = new T.Vector3(x, height(x, d) + 0.035, -d);
@@ -215,61 +324,39 @@ export class Snow {
           edge.scale.set(0.19, 0.028, a.distanceTo(b));
           edge.lookAt(b);
           edge.updateMatrix();
-          edges.setMatrixAt(edges.count++, edge.matrix);
+          blue.push({ d: lip.d, matrix: edge.matrix.clone() });
         }
       }
     }
     // Tall split pennants flank the groomer, well clear of both riding lines.
     for (let d = 1200; d < LENGTH; d += 1200) {
-      const group = this.group(d);
-      const label = cloth('SPLIT   0' + d / 1200, false, true);
+      const split: Marker[] = [];
       for (const side of [-1, 1]) {
         const x = center(d) + side * 14.8;
         const y = height(x, d);
-        this.bar(group, this.leg, x, y + 2.3, d, 0.115, 6.2, 0.115);
-        const flag = new T.Mesh(this.plane, label);
-        flag.scale.set(1.25, 5, 1);
-        flag.position.set(x - side * 0.62, y + 2.9, -d);
-        flag.rotation.y = -side * 0.23;
-        group.add(flag);
+        place(posts, d, x, y + 2.3, 0.115, 6.2, 0.115);
+        place(split, d, x - side * 0.62, y + 2.9, 1.25, 5, 1, -side * 0.23);
       }
+      this.markers.push(markerBatch(this.root, plane, split, cloth('SPLIT   0' + d / 1200, false, true)));
     }
-    const finish = this.group(LENGTH);
     const x = center(LENGTH),
       y = height(x, LENGTH);
-    for (const side of [-1, 1]) this.bar(finish, this.orange, x + side * 15, y + 3, LENGTH, 0.6, 11, 0.7);
-    this.bar(finish, this.leg, x, y + 7, LENGTH, 30, 2.6, 0.65);
-    const header = new T.Mesh(this.plane, cloth('◆   FINISH   /   BLACK DIAMOND   ◆', true));
-    header.scale.set(21, 2.5, 1);
-    header.position.set(x, y + 7, 0.34 - LENGTH);
-    finish.add(header);
-  }
-  private group(d: number) {
-    const group = new T.Group();
-    this.markers.push({ d, group });
-    this.root.add(group);
-    return group;
-  }
-  private bar(
-    parent: T.Group,
-    material: T.Material,
-    x: number,
-    y: number,
-    d: number,
-    w: number,
-    h: number,
-    l: number
-  ) {
-    const mesh = new T.Mesh(this.box, material);
-    mesh.scale.set(w, h, l);
-    mesh.position.set(x, y, -d);
-    parent.add(mesh);
+    for (const side of [-1, 1]) place(orange, LENGTH, x + side * 15, y + 3, 0.6, 11, 0.7);
+    place(posts, LENGTH, x, y + 7, 30, 2.6, 0.65);
+    const finish = [{ d: LENGTH, matrix: new T.Matrix4().makeScale(21, 2.5, 1).setPosition(x, y + 7, 0.34 - LENGTH) }];
+    const clear = new T.MeshBasicMaterial({ color: 0x76ffe2, side: T.DoubleSide });
+    this.markers.push(
+      markerBatch(this.root, box, posts, new T.MeshStandardMaterial({ color: 0x14212b })),
+      markerBatch(this.root, box, orange, new T.MeshBasicMaterial({ color: 0xff5917 })),
+      markerBatch(this.root, box, blue, new T.MeshBasicMaterial({ color: 0x0b79ba })),
+      markerBatch(this.root, plane, flags, cloth('◆  B D B'), clear),
+      markerBatch(this.root, plane, jumps, cloth('AIR  ↑')),
+      markerBatch(this.root, plane, finish, cloth('◆   FINISH   /   BLACK DIAMOND   ◆', true))
+    );
   }
   update(d: number, passed: Set<number>, orbit: boolean) {
-    const rear = orbit ? 232 : 12;
+    const rear = orbit ? ORBIT_REAR : 12;
     this.updateGround(d, rear);
-    for (const m of this.markers) m.group.visible = m.d > d - rear && m.d < d + 144;
-    for (const a of this.arches)
-      for (const flag of a.flags) flag.material = passed.has(a.g.d) ? this.clear : this.flag;
+    for (const update of this.markers) update(d - rear, d + FRONT, passed);
   }
 }

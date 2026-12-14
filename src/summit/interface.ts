@@ -12,7 +12,11 @@ import { Vector3, type Camera } from 'three';
 const points = (n: number) => Math.round(n).toLocaleString('en-US');
 export const touch = matchMedia('(pointer:coarse),(max-width:700px)').matches;
 const str = (el: HTMLElement, t: string) => {
-  if (el.textContent !== t) el.textContent = t;
+  // Keep the clock, speed and distance text nodes alive between frames.
+  const text = el.firstChild;
+  if (text instanceof Text) {
+    if (text.data !== t) text.data = t;
+  } else if (t) el.textContent = t;
 };
 const markup = `
   <canvas aria-label="Summit 3D snowboard race"></canvas>
@@ -41,7 +45,8 @@ const markup = `
       <div class="trackrow"><span id="energy">Boost</span><span id="percent"></span></div>
       <div class="bar"><div class="fill" id="charge"></div></div></div>
     <div class="callout" hidden><span></span> <b></b><small></small></div>
-    <div class="tip" hidden><span></span><i></i></div><div class="count"></div><div class="target" hidden></div>
+    <div class="tip" hidden><span></span><i></i></div><div class="count"></div>
+    <div class="target-plane"><div class="target" hidden></div></div>
     <div class="touch">
       <div class="actions"><button data-key="left" class="arrow" aria-label="Carve left">‹</button><button data-key="right" class="arrow" aria-label="Carve right">›</button></div>
       <div class="actions"><button data-key="boost">Boost</button>
@@ -75,13 +80,23 @@ const markup = `
 export type Screen = 'ready' | 'race' | 'paused' | 'result' | 'replay';
 export class Interface {
   readonly root = document.createElement('div');
-  readonly get = (query: string) => this.root.querySelector<HTMLElement>(query)!;
+  private readonly elements = new Map<string, HTMLElement>();
+  readonly get = (query: string) => {
+    const cached = this.elements.get(query);
+    // The HUD persists, but switching between the guide and the trail map
+    // replaces the dialog contents, including its close button.
+    if (cached?.isConnected) return cached;
+    const element = this.root.querySelector<HTMLElement>(query)!;
+    this.elements.set(query, element);
+    return element;
+  };
   readonly canvas: HTMLCanvasElement;
   private readonly pos = new Vector3();
   private until = 0;
   private trickUntil = 0;
   private hitAt = -5;
   private lastGate = -1;
+  private lastScore = -1;
   book = readBook(null, null);
   earned = 0;
   faster = false;
@@ -200,8 +215,12 @@ export class Interface {
       str(this.get('#gates'), r.gateCount + ' / ' + gates.length + ' gates');
       this.lastGate = r.gateCount;
     }
-    str(this.get('.points'), points(r.score));
-    this.get('#stance').hidden = !p.switch;
+    if (this.lastScore !== r.score) {
+      str(this.get('.points'), points(r.score));
+      this.lastScore = r.score;
+    }
+    // toggleAttribute only mutates the DOM when visibility changes.
+    this.get('#stance').toggleAttribute('hidden', !p.switch);
     str(this.get('#speed'), String(t ? Math.round(p.speed * 3.6) : 0));
     str(this.get('#percent'), Math.floor(r.meter) + '%');
     str(
@@ -223,25 +242,24 @@ export class Interface {
     this.get('.pace').classList.toggle('hot', r.boosting || r.draft > 0.55 || r.carving.pulse > 0);
     this.get('#charge').style.transform = 'scaleX(' + r.meter / 100 + ')';
     str(this.get('.count'), count > 0 ? String(Math.ceil(count)) : t < 0.5 && !r.checks ? 'Go!' : '');
-    this.get('.callout').hidden = !!p.grind || this.until < t || count > 0 || !this.until;
     if (!reduced) this.get('.flash').style.opacity = String(Math.max(0, 1 - (t - this.hitAt) * 3));
     const target = r.target,
       mark = this.get('.target');
-    mark.hidden = true;
+    let showTarget = false;
     if (target && !p.air && !p.stun && !p.cooldown && t > 0.5) {
       this.pos.set(target.x, target.y + 1.95, -target.d).project(cam);
       if (this.pos.y > -0.7 && this.pos.y < 0.62 && Math.abs(this.pos.x) < 0.83 && Math.abs(this.pos.x) > 0.095) {
-        mark.hidden = false;
-        mark.style.left = (1 + this.pos.x) * 50 + '%';
-        mark.style.top = (1 - this.pos.y) * 50 + '%';
+        showTarget = true;
+        this.get('.target-plane').style.transform = `translate(${(1 + this.pos.x) * 50}%, ${(1 - this.pos.y) * 50}%)`;
         str(mark, target.name);
       }
     }
+    mark.toggleAttribute('hidden', !showTarget);
     const action = touch ? 'Tap Hit' : 'F';
     const jump = touch ? 'Tap Jump' : 'Space';
     const lip = r.nextLip;
     const clock = this.get('#ghostGap');
-    clock.hidden = !ghost || !!count || t < 0.7;
+    clock.toggleAttribute('hidden', !ghost || !!count || t < 0.7);
     if (ghost) {
       const gap = Math.round(p.d - ghost.d);
       clock.classList.toggle('ahead', gap > 0);
@@ -254,15 +272,18 @@ export class Interface {
     }
     const screenTime = r.splits.length ? r.splits[r.splits.length - 1] : 0;
     const split = this.get('#split');
-    split.hidden = sprint || !screenTime || t - screenTime > 2.4 || !!(p.air || p.grind || r.threat);
+    split.toggleAttribute('hidden', sprint || !screenTime || t - screenTime > 2.4 || !!(p.air || p.grind || r.threat));
     if (!split.hidden) str(split, 'Split ' + r.splits.length + '  /  ' + formatTime(screenTime));
     const air = this.get('.air-panel');
     const show = p.freestyle;
     const remaining = p.air ? timeToLand(p) : 0;
-    const gold = p.canBrace && remaining <= 0.25 && remaining >= 0.06 && !p.brace;
-    air.hidden = !(p.air && p.flight > 1 && !p.stun);
-    if (!air.hidden) {
-      this.get('.callout').hidden = true;
+    const canBrace = p.canBrace;
+    const half = show.canHalf(p);
+    const gold = canBrace && remaining <= 0.25 && remaining >= 0.06 && !p.brace;
+    const showAir = !!p.air && p.flight > 1 && !p.stun;
+    air.toggleAttribute('hidden', !showAir);
+    this.get('.callout').toggleAttribute('hidden', showAir || !!p.grind || this.until < t || count > 0 || !this.until);
+    if (showAir) {
       air.classList.toggle('gold', gold);
       str(this.get('#comboName'), show.shortName || 'Airborne');
       str(this.get('#altimeter'), p.clearance.toFixed(1) + ' m');
@@ -270,7 +291,7 @@ export class Interface {
       marker.style.left = 100 * Math.max(0, 1 - remaining) + '%';
     }
     const balance = this.get('.balance');
-    balance.hidden = !p.grind;
+    balance.toggleAttribute('hidden', !p.grind);
     const rail = rails.find((a) => a.start > p.d);
     let msg = '';
     const underThreat = !!r.threat && !p.air && !p.stun && !p.grind;
@@ -296,11 +317,11 @@ export class Interface {
       const grab = touch ? 'Grab' : 'F',
         flip = touch ? 'Flip' : 'B';
       if (p.brace) msg = 'Knees bent  /  Ready to land';
-      else if (p.canBrace) msg = gold ? jump + ' now!' : jump + ' in the gold zone';
-      else if (p.flight < 1) msg = show.shortName || (show.canHalf(p) ?
+      else if (canBrace) msg = gold ? jump + ' now!' : jump + ' in the gold zone';
+      else if (p.flight < 1) msg = show.shortName || (half ?
         (touch ? 'Tap 180°' : 'Space for 180°') + '  /  ' + grab + ' to grab' :
         (touch ? 'Tap Grab' : 'F') + ' in the air');
-      else if (!touch && show.canHalf(p) && show.turns)
+      else if (!touch && half && show.turns)
         msg = 'Space for ' + (show.turns + 0.5) * 360 + '°' + (show.canSpin(p) ? '  /  Turn + F to spin' : '');
       else if (show.canFlip(p) && !p.grab) msg = flip + ' to flip  /  Steer + ' + grab + ' to spin';
       else if (show.canSpin(p) && show.turns)
@@ -334,27 +355,31 @@ export class Interface {
     else if (t < 10 && p.tuck < 0.02) msg = touch ? 'Turn + Press for a butter' : 'Turn + B for a butter';
     else if (!r.boosting && r.meter >= 60) msg = touch ? 'Hold Boost' : 'Hold Shift to boost';
     const tip = this.get('.tip');
-    tip.hidden = !msg;
+    tip.toggleAttribute('hidden', !msg);
     str(this.get('.tip span'), msg);
     tip.classList.toggle('gold', braceNow || gold || !!p.grind?.sweet);
     if (r.threat) this.get('.tip i').style.transform = 'scaleX(' + r.warning / windup(r.threat) + ')';
-    this.get('[data-key=jump]').classList.toggle('gold', gold || !!p.grind?.sweet);
-    const half = show.canHalf(p);
-    this.get('[data-key=jump]').classList.toggle('available', half);
-    str(this.get('[data-key=jump]'), half ? (show.turns + 0.5) * 360 + '°' : p.air && p.flight > 1 ? 'Land' : 'Jump');
-    this.get('[data-key=press]').hidden = !!(underThreat || p.air || p.grind || p.stun || p.powder || p.braking || r.boosting || p.speed < 8);
+    const jumpButton = this.get('[data-key=jump]');
+    jumpButton.classList.toggle('gold', gold || !!p.grind?.sweet);
+    jumpButton.classList.toggle('available', half);
+    str(jumpButton, half ? (show.turns + 0.5) * 360 + '°' : p.air && p.flight > 1 ? 'Land' : 'Jump');
+    this.get('[data-key=press]').toggleAttribute(
+      'hidden',
+      !!(underThreat || p.air || p.grind || p.stun || p.powder || p.braking || r.boosting || p.speed < 8)
+    );
     const braceButton = this.get('[data-key=brake]');
-    braceButton.hidden = !underThreat;
+    braceButton.toggleAttribute('hidden', !underThreat);
     braceButton.classList.toggle('gold', braceNow);
     const boost = this.get('[data-key=boost]');
-    this.get('[data-key=hit]').classList.toggle('counter', !!r.threat && target === r.threat && !p.cooldown && !p.air);
+    const hit = this.get('[data-key=hit]');
+    hit.classList.toggle('counter', !!r.threat && target === r.threat && !p.cooldown && !p.air);
     str(boost, p.air && p.flight > 1 ? 'Flip' : 'Boost');
     boost.classList.toggle('available', !!p.air && show.canFlip(p));
     tip.classList.toggle('alert', underThreat);
     // Preserve the warning side when a rider comes from the blind spot.
     tip.classList.toggle('left', !!r.threat && r.threat.x < p.x);
     str(
-      this.get('[data-key=hit]'),
+      hit,
       p.air
         ? show.turns && show.canSpin(p)
           ? (show.turns + 1) * 360 + '°'

@@ -7,13 +7,50 @@ type Hazard = { x: number; d: number; r: number; kind: 'rock' | 'tree' };
 type Item = {
   d: number;
   changeAt: number;
-  detail: T.InstancedMesh;
+  detail: ForestBatch;
   matrix: T.Matrix4;
   far?: T.InstancedMesh;
   card?: T.Matrix4;
   width: number;
   contact?: T.Matrix4;
 };
+
+// One buffer for both passes. The light sees only the prefix of instances
+// inside its shadow camera. The normal pass restores the complete batch.
+class ForestBatch extends T.InstancedMesh {
+  casterCount = 0;
+  private fullCount = 0;
+  private readonly matrices: T.Matrix4[] = [];
+  private dirty = false;
+
+  // A view change need not change which instances are on screen. The
+  // high-detail model matrices are immutable, unlike the rotating cards.
+  appendStatic(matrix: T.Matrix4) {
+    const index = this.count++;
+    if (this.matrices[index] === matrix) return;
+    this.matrices[index] = matrix;
+    this.setMatrixAt(index, matrix);
+    this.dirty = true;
+  }
+
+  override onBeforeShadow() {
+    this.fullCount = this.count;
+    this.count = this.casterCount;
+  }
+
+  override onAfterShadow() {
+    this.count = this.fullCount;
+  }
+
+  upload(dynamic = false) {
+    this.visible = this.count > 0;
+    if (!this.visible || !(this.dirty || dynamic)) return;
+    this.dirty = false;
+    this.instanceMatrix.clearUpdateRanges();
+    this.instanceMatrix.addUpdateRange(0, this.count * 16);
+    this.instanceMatrix.needsUpdate = true;
+  }
+}
 
 function shadeMap() {
   const size = 64;
@@ -37,8 +74,14 @@ function shadeMap() {
 export class Forest {
   readonly root = new T.Group();
   private readonly items: Item[] = [];
-  private readonly batches: T.InstancedMesh[] = [];
-  private readonly contacts: T.InstancedMesh;
+  private readonly models: ForestBatch[] = [];
+  private readonly decals: ForestBatch[] = [];
+  private readonly contacts: ForestBatch;
+  private readonly detailed: Item[] = [];
+  private readonly cameraOnly: Item[] = [];
+  private readonly cameraView = new T.Frustum();
+  private readonly projection = new T.Matrix4();
+  private readonly bounds: T.Box3[] = [];
   private last = -Infinity;
   private from = 0;
   private orbit = false;
@@ -69,15 +112,15 @@ export class Forest {
     const far = new T.MeshBasicMaterial({ map: cards, alphaTest: 0.3, side: T.DoubleSide });
     const stone = new T.MeshLambertMaterial({ map: atlas, vertexColors: true });
     const batch = (geometry: T.BufferGeometry, material: T.Material, count: number, shadow: boolean) => {
-      const mesh = new T.InstancedMesh(geometry, material, count);
+      const mesh = new ForestBatch(geometry, material, count);
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
       mesh.count = 0;
       mesh.castShadow = mesh.receiveShadow = shadow;
-      // Only the sliding window is filled. Bounds would need recomputing
-      // for all instances as the player moves, including the shadow pass.
+      // Static local bounds are transformed per instance, not per batch.
+      if (shadow) geometry.computeBoundingBox();
       mesh.frustumCulled = false;
       this.root.add(mesh);
-      this.batches.push(mesh);
+      (shadow ? this.models : this.decals).push(mesh);
       return mesh;
     };
     const pines = trees.map((tree) => batch(tree, branch, 128, true));
@@ -179,18 +222,49 @@ export class Forest {
     this.update(0);
   }
 
-  update(d: number, riderX?: number, replay = false): void {
+  update(d: number, riderX?: number, replay = false, camera?: T.Camera, light?: T.DirectionalLight): void {
     const at = Math.floor(d);
 
     // The replay and finish camera orbits uphill, so restore a backdrop behind the line.
     const orbit = replay || at >= this.finishAt;
-    if (at === this.last && orbit === this.orbit) return;
+    if (at !== this.last || orbit !== this.orbit) this.updateWindow(at, riderX, orbit);
 
+    // The replay can turn in place. Cull against the current camera and
+    // light every frame, even between metre changes in the terrain window.
+    if (camera) {
+      camera.updateMatrixWorld();
+      this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      this.cameraView.setFromProjectionMatrix(this.projection);
+    }
+    if (light) {
+      light.updateMatrixWorld();
+      light.target.updateMatrixWorld();
+      light.shadow.updateMatrices(light);
+    }
+    const shadow = light?.shadow.getFrustum();
+    for (const mesh of this.models) mesh.count = 0;
+    this.cameraOnly.length = 0;
+    for (let i = 0; i < this.detailed.length; i++) {
+      const item = this.detailed[i];
+      // Off-screen objects can still cast a visible shadow onto the snow.
+      if (!shadow || shadow.intersectsBox(this.bounds[i])) item.detail.appendStatic(item.matrix);
+      else if (!camera || this.cameraView.intersectsBox(this.bounds[i])) this.cameraOnly.push(item);
+    }
+    for (const mesh of this.models) {
+      mesh.casterCount = mesh.count;
+      mesh.castShadow = !!mesh.casterCount;
+    }
+    for (const item of this.cameraOnly) item.detail.appendStatic(item.matrix);
+    for (const mesh of this.models) mesh.upload();
+  }
+
+  private updateWindow(at: number, riderX: number | undefined, orbit: boolean) {
     const rear = orbit ? 237 : 14;
     if (at < this.last || (orbit && !this.orbit)) this.from = 0;
     this.orbit = orbit;
     this.last = at;
-    for (const mesh of this.batches) mesh.count = 0;
+    for (const mesh of this.decals) mesh.count = 0;
+    this.detailed.length = 0;
     while (this.from < this.items.length && this.items[this.from].d < at - rear) this.from++;
     for (let i = this.from; i < this.items.length; i++) {
       const item = this.items[i];
@@ -217,15 +291,13 @@ export class Forest {
         e[10] = ahead / dist;
         item.far.setMatrixAt(item.far.count++, item.card);
       } else if (item.far || Math.abs(ahead) <= 166) {
-        item.detail.setMatrixAt(item.detail.count++, item.matrix);
+        // Recycle one world-space box per active model across the whole trail.
+        const box = (this.bounds[this.detailed.length] ??= new T.Box3());
+        box.copy(item.detail.geometry.boundingBox!).applyMatrix4(item.matrix);
+        this.detailed.push(item);
       }
       if (Math.abs(ahead) < 66 && item.contact) this.contacts.setMatrixAt(this.contacts.count++, item.contact);
     }
-    for (const mesh of this.batches) {
-      mesh.visible = mesh.count > 0;
-      mesh.instanceMatrix.clearUpdateRanges();
-      mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16);
-      mesh.instanceMatrix.needsUpdate = mesh.visible;
-    }
+    for (const mesh of this.decals) mesh.upload(true);
   }
 }

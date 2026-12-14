@@ -80,7 +80,7 @@ export class Spray {
   private readonly time = { value: 0 };
   private readonly pixels = { value: 540 };
   private slot = 0;
-  private dirty = false;
+  private uploaded = 0;
   private last = -1;
   readonly cloud: T.Points;
 
@@ -152,11 +152,10 @@ export class Spray {
   }
 
   reset() {
-    this.slot = this.time.value = 0;
+    this.slot = this.uploaded = this.time.value = 0;
     this.last = -1;
     this.random = mulberry32(89);
-    this.detail.array.fill(0);
-    this.dirty = true;
+    this.cloud.geometry.setDrawRange(0, 0);
   }
 
   emit(r: Racer, dt: number, slope: number, bank: number, patch: SnowContact, landing: number, proximity: number) {
@@ -209,17 +208,32 @@ export class Spray {
         : -(0.23 + rng() * 0.53) * (scale + loose * 0.3);
       this.detail.setXYZW(n, this.time.value + dt - elapsed, 0.24 + 0.32 * rng(), width, rng());
     }
-    this.dirty = true;
     this.last = this.time.value + dt;
+  }
+
+  private upload(buffer: T.BufferAttribute, start: number, count: number) {
+    const first = Math.min(count, CAPACITY - start);
+    const n = buffer.itemSize;
+    buffer.clearUpdateRanges();
+    buffer.addUpdateRange(start * n, first * n);
+    if (count > first) buffer.addUpdateRange(0, (count - first) * n);
+    buffer.needsUpdate = true;
   }
 
   advance(dt: number, px: number, reduced: boolean) {
     this.time.value += dt;
     this.pixels.value = px;
     this.cloud.visible = !reduced && this.time.value - this.last < 0.61;
-    if (this.dirty) {
-      this.origin.needsUpdate = this.velocity.needsUpdate = this.detail.needsUpdate = true;
-      this.dirty = false;
+    // The shader advances old flakes. Only newly emitted slots need to
+    // cross the CPU/GPU boundary, including a wrap at the end of the ring.
+    if (this.cloud.visible && this.slot > this.uploaded) {
+      const start = this.uploaded % CAPACITY;
+      const count = Math.min(CAPACITY, this.slot - this.uploaded);
+      this.upload(this.origin, start, count);
+      this.upload(this.velocity, start, count);
+      this.upload(this.detail, start, count);
+      this.cloud.geometry.setDrawRange(0, Math.min(CAPACITY, this.slot));
+      this.uploaded = this.slot;
     }
   }
 }

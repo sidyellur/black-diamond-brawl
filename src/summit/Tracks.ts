@@ -7,6 +7,7 @@ import type { Racer } from './run';
 const RIDERS = 5;
 const SEGMENTS = 96;
 const QUADS = RIDERS * (SEGMENTS + 1);
+const STRIDE = 8; // position.xyz, imprint.xyzw, wash
 
 function trace() {
   return { d: -100, x: 0, width: 0, edge: 0, pressure: 0, wash: 0, slot: 0, air: false, joined: false };
@@ -20,9 +21,13 @@ export class Tracks {
   private readonly spray = new Spray();
   private readonly patch = new SnowContact();
   private readonly traces = Array.from({ length: RIDERS }, trace);
-  private readonly positions = new T.BufferAttribute(new Float32Array(QUADS * 12), 3).setUsage(T.DynamicDrawUsage);
-  private readonly imprint = new T.BufferAttribute(new Float32Array(QUADS * 16), 4).setUsage(T.DynamicDrawUsage);
-  private readonly wash = new T.BufferAttribute(new Float32Array(QUADS * 4), 1).setUsage(T.DynamicDrawUsage);
+  // One contiguous upload per new strip, instead of re-uploading the track
+  // history of all five racers in three separate arrays on every frame.
+  private readonly buffer = new T.InterleavedBuffer(new Float32Array(QUADS * 4 * STRIDE), STRIDE)
+    .setUsage(T.DynamicDrawUsage);
+  private readonly positions = new T.InterleavedBufferAttribute(this.buffer, 3, 0);
+  private readonly imprint = new T.InterleavedBufferAttribute(this.buffer, 4, 3);
+  private readonly wash = new T.InterleavedBufferAttribute(this.buffer, 1, 7);
 
   constructor() {
     const geo = new T.BufferGeometry();
@@ -83,7 +88,9 @@ export class Tracks {
   }
 
   reset() {
-    this.positions.array.fill(0);
+    this.buffer.array.fill(0);
+    this.buffer.clearUpdateRanges();
+    this.buffer.addUpdateRange(0, this.buffer.array.length);
     for (const t of this.traces) Object.assign(t, trace());
     this.spray.reset();
   }
@@ -101,6 +108,9 @@ export class Tracks {
     const intensity = 0.38 + 0.34 * edge + 0.21 * wash + 0.07 * r.load;
     if (dist > 0 && dist < 4) {
       const count = Math.ceil(dist / 0.7);
+      const first = Math.min(count, SEGMENTS - t.slot);
+      this.buffer.addUpdateRange((SEGMENTS * r.id + t.slot) * 4 * STRIDE, first * 4 * STRIDE);
+      if (count > first) this.buffer.addUpdateRange(SEGMENTS * r.id * 4 * STRIDE, (count - first) * 4 * STRIDE);
       for (let j = 1; j <= count; j++) {
         const fraction = j / count;
         const cx = t.x + (x - t.x) * fraction;
@@ -117,12 +127,7 @@ export class Tracks {
           this.wash.setX(k, t.wash);
           this.wash.setX(k + 1, t.wash);
         } else {
-          this.positions.copyAt(k, this.positions, previous);
-          this.positions.copyAt(k + 1, this.positions, previous + 1);
-          this.imprint.copyAt(k, this.imprint, previous);
-          this.imprint.copyAt(k + 1, this.imprint, previous + 1);
-          this.wash.copyAt(k, this.wash, previous);
-          this.wash.copyAt(k + 1, this.wash, previous + 1);
+          this.buffer.array.copyWithin(k * STRIDE, previous * STRIDE, (previous + 2) * STRIDE);
         }
         this.positions.setXYZ(k + 2, cx - width, height(cx - width, cd) + 0.018, -cd);
         this.positions.setXYZ(k + 3, cx + width, height(cx + width, cd) + 0.018, -cd);
@@ -180,7 +185,9 @@ export class Tracks {
       const proximity = 1 - smooth(14, 34, Math.abs(d - racers[0].d));
       if (visible && !reduced && proximity) this.spray.emit(r, dt, slope, bank, this.patch, landing, proximity);
     }
-    this.positions.needsUpdate = this.imprint.needsUpdate = this.wash.needsUpdate = true;
+    // Contact shadows are packed together at the end of the buffer.
+    this.buffer.addUpdateRange(RIDERS * SEGMENTS * 4 * STRIDE, RIDERS * 4 * STRIDE);
+    this.buffer.needsUpdate = true;
     this.spray.advance(dt, px, reduced);
   }
 }
