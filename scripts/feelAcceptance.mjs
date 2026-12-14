@@ -74,11 +74,17 @@ try {
   // ---- B. real update loop with a scripted knockout ---------------------------
   const scripted = async (options) => {
     const { context, page } = await open('/?classic=1&seed=202', options);
-    await dropIn(page);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => window.__game.scene.isActive('RaceScene'));
     const out = await page.evaluate(() => new Promise(resolve => {
       const game = window.__game;
       const scene = game.scene.getScene('RaceScene');
+      // Take control during the countdown. Waiting for a moving rider lets
+      // a variable number of real frames run before the scripted 90 steps.
       game.loop.sleep();
+      if (scene.elapsedRaceMs !== 0) throw new Error('Scripted race already advanced before step zero');
+      scene.countdownMs = 0;
+      scene.playerInput.setEnabled(true);
       scene.obstacles.length = 0; scene.pickups.length = 0;
       scene.aiRiders.slice(1).forEach((rival, i) => { rival.worldZ = scene.player.worldZ + 20000 + i * 900; });
       scene.player.armWeapon();
@@ -142,11 +148,18 @@ try {
       const a = window.__game.scene.getScene('RaceScene').audio;
       return { running: a.isRunning, ride: a.rideLevel, muted: a.isMuted, hasMusic: 'startMusic' in a };
     });
+    // The scene pauses synchronously. The Web Audio thread applies the
+    // scheduled zero gain on its next render quantum.
+    const waitForSilence = () => page.waitForFunction(() => {
+      const scene = window.__game.scene.getScene('RaceScene');
+      return scene.paused && scene.audio.rideLevel === 0;
+    }, null, { timeout: 1000 });
     await dropIn(page);
     await page.waitForFunction(() => window.__game.scene.getScene('RaceScene').audio.rideLevel > 0);
     check('wind and board are active without a soundtrack', (await audio()).running && !(await audio()).hasMusic);
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => window.__game.scene.getScene('RaceScene').paused);
+    await waitForSilence();
     check('pause stops riding noise', (await audio()).ride, 0);
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => window.__game.scene.getScene('RaceScene').audio.rideLevel > 0);
@@ -162,6 +175,7 @@ try {
     await page.waitForFunction(() => !window.__game.scene.getScene('RaceScene').audio.isMuted);
     await page.evaluate(() => window.__game.events.emit('hidden'));
     await page.waitForFunction(() => window.__game.scene.getScene('RaceScene').paused);
+    await waitForSilence();
     check('backgrounding silences riding audio', (await audio()).ride, 0);
     await context.close();
   }
