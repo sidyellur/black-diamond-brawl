@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import type { BufferAttribute, InterleavedBuffer, InterleavedBufferAttribute, Mesh, Points } from 'three';
+import type { BufferAttribute, InterleavedBuffer, InstancedBufferGeometry, InterleavedBufferAttribute, Mesh } from 'three';
+import { InstancedBufferAttribute } from 'three';
 import { STEP, neutral, SummitRun } from '../src/summit/run';
 import { RenderScale } from '../src/summit/RenderScale';
 import { Tracks } from '../src/summit/Tracks';
@@ -53,14 +54,15 @@ const tracks = new Tracks();
 const decals = (tracks.root.children[0] as Mesh).geometry;
 const strips = (decals.getAttribute('position') as InterleavedBufferAttribute).data;
 const syncStrips = mirror(strips);
-const cloud = tracks.root.children[1] as Points;
-const flakes = Object.values(cloud.geometry.attributes).map((attribute) => {
-  assert.ok('updateRanges' in attribute);
+const cloud = tracks.root.children[1] as Mesh<InstancedBufferGeometry>;
+const pieces = Object.values(cloud.geometry.attributes).filter((a) => a instanceof InstancedBufferAttribute);
+assert.equal(pieces.length, 3, 'every per-particle attribute is mirrored');
+const flakes = pieces.map((attribute) => {
   return { attribute, sync: mirror(attribute) };
 });
 for (const seed of [202, 203]) {
   tracks.reset();
-  assert.equal(cloud.geometry.drawRange.count, 0);
+  assert.equal(cloud.geometry.instanceCount, 0);
   const run = new SummitRun(seed);
   const input = neutral();
   let wrapped = false;
@@ -78,7 +80,7 @@ for (const seed of [202, 203]) {
     if (!cloud.visible) continue;
     for (const { attribute, sync } of flakes) {
       wrapped ||= attribute.updateRanges.length > 1;
-      const fraction = sync(cloud.geometry.drawRange.count * attribute.itemSize);
+      const fraction = sync(cloud.geometry.instanceCount * attribute.itemSize);
       if (frame > 100) assert.ok(fraction < 0.1);
     }
   }
