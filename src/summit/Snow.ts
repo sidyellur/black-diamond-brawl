@@ -1,79 +1,10 @@
 import * as T from 'three';
-import { mulberry32 } from '../track/prng';
-import { center, gates, height, LENGTH, lips, smooth } from './course';
+import { center, gates, height, LENGTH, lips } from './course';
+import { lightUniforms } from './Light';
+import { pickTier, type Tier } from './Quality';
+import { groundMaterial } from './SnowMaterial';
 
-// Two scales of groomer ridges, old board lines and wind scours. A tiled
-// surface in metre coordinates keeps texture travelling past the boots.
-function snowMap() {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 1024;
-  const c = canvas.getContext('2d')!;
-  const rng = mulberry32(6566);
-  const frame = c.createImageData(1024, 1024);
-  // Separate the column and row phases with the angle addition identities.
-  // The million pixels now need only a few thousand trig calls at startup.
-  function wave(phase: (k: number) => number) {
-    const sin = new Float64Array(1024),
-      cos = new Float64Array(1024);
-    for (let x = 0; x < 1024; x++) {
-      const a = phase((x * Math.PI) / 512);
-      sin[x] = Math.sin(a);
-      cos[x] = Math.cos(a);
-    }
-    return { sin, cos };
-  }
-  const ridge = wave((k) => 128 * k + Math.cos(7 * k) * 0.5);
-  const grain = wave((k) => 19 * k);
-  const ripple = wave((k) => 24 * k);
-  for (let y = 0; y < 1024; y++) {
-    const t = (y * Math.PI) / 512;
-    const a = 0.3 * Math.sin(t * 2),
-      b = Math.sin(4 * t);
-    const ca = Math.cos(a),
-      sa = Math.sin(a),
-      cb = Math.cos(b),
-      sb = Math.sin(b),
-      ct = Math.cos(t),
-      st = Math.sin(t);
-    for (let x = 0; x < 1024; x++) {
-      const i = 4 * (y * 1024 + x);
-      const f =
-        223 +
-        6 * (ridge.sin[x] * ca + ridge.cos[x] * sa) +
-        5 * (grain.sin[x] * cb + grain.cos[x] * sb) +
-        5 * (ripple.cos[x] * ct + ripple.sin[x] * st) +
-        25 * (rng() - 0.5);
-      frame.data[i] = f - 4;
-      frame.data[i + 1] = f - 1;
-      frame.data[i + 2] = f;
-      frame.data[i + 3] = 255;
-    }
-  }
-  c.putImageData(frame, 0, 0);
-  for (let i = 0; i < 19; i++) {
-    const mid = 1024 * rng(),
-      width = (rng() - 0.5) * 430,
-      phase = rng() * Math.PI * 2;
-    for (let j = -1; j <= 1; j++) {
-      c.beginPath();
-      for (let y = 0; y <= 1024; y += 4)
-        c.lineTo(j * 1024 + mid + width * Math.sin((y * Math.PI) / 512 + phase), y);
-      c.strokeStyle = 'rgba(78,125,167,.10)';
-      c.lineWidth = 3 + rng() * 9;
-      c.stroke();
-      c.strokeStyle = 'rgba(255,255,255,.48)';
-      c.lineWidth = 2;
-      c.stroke();
-    }
-  }
-  const tex = new T.CanvasTexture(canvas);
-  tex.wrapS = tex.wrapT = T.RepeatWrapping;
-  tex.anisotropy = 4;
-  return tex;
-}
-function ground(root: T.Group) {
-  const texture = snowMap();
-  const mat = new T.MeshStandardMaterial({ vertexColors: true, map: texture, roughness: 0.93 });
+function ground(root: T.Group, mat: T.Material) {
   // Concentrate triangles where a board can actually touch the snow.
   const xs = [-86, -80, -75, -55, -40, -31, -25, -22, -20];
   for (let i = -36; i <= 36; i++) xs.push(i * 0.5);
@@ -83,7 +14,6 @@ function ground(root: T.Group) {
   // patches at the ends. The active run never allocates new geometry.
   const cols = xs.length,
     rowCount = 81;
-  const offPiste = xs.map((x) => smooth(11, 19, Math.abs(x)));
   function rows(step: number) {
     const indices: number[] = [];
     for (let j = step; j < rowCount; j += step)
@@ -102,11 +32,12 @@ function ground(root: T.Group) {
     const near = new T.BufferGeometry().setIndex(nearIndex);
     const far = new T.BufferGeometry().setIndex(farIndex);
     const position = attribute(3),
-      color = attribute(3),
       uv = attribute(2);
+    // Metres across and along the patch. They never change as slots move,
+    // and small numbers keep the relief steady kilometres down the run.
+    for (let j = 0, k = 0; j < rowCount; j++) for (let i = 0; i < cols; i++) uv.setXY(k++, xs[i], j * 0.75);
     for (const geometry of [near, far]) {
       geometry.setAttribute('position', position);
-      geometry.setAttribute('color', color);
       geometry.setAttribute('uv', uv);
     }
     const normal = attribute(3);
@@ -115,7 +46,7 @@ function ground(root: T.Group) {
     const mesh = new T.Mesh(near, mat);
     mesh.receiveShadow = true;
     root.add(mesh);
-    return { mesh, near, far, position, color, uv, normal, start: -Infinity, row: 0 };
+    return { mesh, near, far, position, normal, start: -Infinity, row: 0 };
   });
   // Match computeVertexNormals' area weighting and triangle order, but only
   // process newly built strips. The final row still needs faces from the
@@ -152,31 +83,20 @@ function ground(root: T.Group) {
       slot.row = 0;
     }
     if (slot.row === rowCount) return;
-    const { position, color, uv, near, far } = slot;
+    const { position, near, far } = slot;
     const end = Math.min(rowCount, slot.row + budget);
     for (let j = slot.row; j < end; j++) {
       const d = start + j * 0.75,
         mid = center(d);
       for (let i = 0; i < cols; i++) {
-        const k = j * cols + i,
-          u = xs[i],
-          x = u + mid,
-          a = Math.abs(u);
-        position.setXYZ(k, x, height(x, d), -d);
-        uv.setXY(k, u / 15, d / 24);
-        const mottling =
-          Math.sin(1.12 * x + 0.3 * d) * Math.cos(x * 0.7 - d * 0.31) + 0.55 * Math.sin(x * 4.7 + d * 0.6);
-        const powder = smooth(9.5, 13, a + 0.65 * mottling);
-        const offpiste = offPiste[i];
-        const light =
-          0.92 + 0.021 * mottling + 0.04 * Math.sin(0.36 * x + 0.063 * d) + 0.11 * powder - 0.23 * offpiste;
-        color.setXYZ(k, light * 0.97, light, light * (1.04 + 0.07 * offpiste));
+        const x = xs[i] + mid;
+        position.setXYZ(j * cols + i, x, height(x, d), -d);
       }
     }
     normals(slot, end);
     slot.row = end;
     if (end < rowCount) return;
-    position.needsUpdate = color.needsUpdate = uv.needsUpdate = slot.normal.needsUpdate = true;
+    position.needsUpdate = slot.normal.needsUpdate = true;
     near.computeBoundingSphere();
     far.boundingSphere = near.boundingSphere;
   }
@@ -201,6 +121,47 @@ function ground(root: T.Group) {
   };
 }
 
+const still = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion:reduce)').matches;
+
+/** Lit nylon, billowing in the wind. It skips tone mapping, which would wash
+ * race colours out to pastel, so it shades itself within display range.
+ * The mounting angle tells which vertical edge is tied to a pole. Cloth
+ * without an angle is a banner tied at both ends. */
+function nylon(material: T.MeshBasicMaterial, glow = 0) {
+  material.toneMapped = false;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.windTime = lightUniforms.windTime;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        uniform float windTime;
+        varying vec2 vFold;`)
+      .replace('#include <begin_vertex>', `
+        vec3 transformed = position;
+        float turn = instanceMatrix[0].z;
+        float side = abs(turn) < .001 ? 0. : sign(turn);
+        float wide = length(instanceMatrix[0].xyz);
+        // 0 at the pole, 1 at the free edge, or bellying between two poles.
+        float loose = side == 0. ? 1. - 4. * position.x * position.x : .5 - side * position.x;
+        float where = instanceMatrix[3].z * .37 + instanceMatrix[3].x * .61;
+        float along = loose * wide * 5.2 + position.y * 2.3;
+        float gust = .72 + .28 * sin(windTime * .9 + where);
+        float a = along - windTime * 7.3 + where, b = along * 1.9 + position.y * 3.1 - windTime * 11.7 + where;
+        float reach = min(wide, 1.3) * .19 * gust * (side == 0. ? .45 : loose) * float(${still ? 0.25 : 1});
+        transformed.z += reach * (sin(a) + .35 * sin(b) + .4);
+        transformed.x += side * reach * .22 * (1. + cos(a));
+        vFold = vec2(reach * (cos(a) * 5.2 + cos(b) * 3.4), position.y);`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vFold;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        // Folds turn towards and away from the sun, which also shines through.
+        float fold = clamp(vFold.x * .62, -.5, .5);
+        diffuseColor.rgb *= 1. + fold * .55 + .05 * vFold.y;
+        diffuseColor.rgb += ${glow.toFixed(2)} * max(fold, 0.) * diffuseColor.rgb;`);
+  };
+  material.customProgramCacheKey = () => 'nylon-' + glow;
+  return material;
+}
+
 function cloth(text: string, long = false, split = false) {
   const cv = document.createElement('canvas');
   cv.width = long ? 1024 : 128;
@@ -208,10 +169,14 @@ function cloth(text: string, long = false, split = false) {
   const c = cv.getContext('2d')!;
   const w = cv.width,
     h = cv.height;
-  c.fillStyle = long || split ? '#102335' : '#ff591c';
+  c.fillStyle = long || split ? '#0c1d33' : text.startsWith('AIR') ? '#0668ff' : '#ff4a08';
   c.fillRect(0, 0, w, h);
-  c.fillStyle = split ? '#ffb330' : long ? '#ff8133' : '#fff4d7';
+  c.fillStyle = split ? '#ffb01c' : long ? '#ff6a14' : '#fff4d7';
   for (const x of [0, w - 12]) c.fillRect(x, 0, 12, h);
+  // Hem stitching and the straps that hold the cloth to its pole.
+  c.fillStyle = 'rgba(5,16,32,.3)';
+  if (!long) for (let y = 6; y < h; y += 14) for (const x of [13, w - 15]) c.fillRect(x, y, 2, 8);
+  for (const y of long ? [] : [0, h / 2 - 5, h - 10]) c.fillRect(0, y, 12, 10);
   c.translate(w / 2, h / 2);
   if (!long) c.rotate(-Math.PI / 2);
   c.fillStyle = '#fff';
@@ -221,7 +186,8 @@ function cloth(text: string, long = false, split = false) {
   c.fillText(text, 0, 3, long ? 930 : 450);
   const map = new T.CanvasTexture(cv);
   map.colorSpace = T.SRGBColorSpace;
-  return new T.MeshBasicMaterial({ map, side: T.DoubleSide });
+  map.anisotropy = 4;
+  return nylon(new T.MeshBasicMaterial({ map, side: T.DoubleSide }), 0.3);
 }
 
 const FRONT = 144, ORBIT_REAR = 232;
@@ -229,7 +195,7 @@ type Marker = { d: number; matrix: T.Matrix4; cleared?: boolean };
 
 // Keep one draw per visible material. The GPU buffers only need to hold
 // the busiest window, including the uphill view in the finish orbit.
-function markerBatch(root: T.Group, shape: T.BufferGeometry, parts: Marker[], material: T.Material, clear?: T.Material) {
+function markerBatch(root: T.Group, shape: T.BufferGeometry, parts: Marker[], material: T.Material, clear?: T.Material, shadow = false) {
   parts.sort((a, b) => a.d - b.d);
   let capacity = 0;
   for (let i = 0, j = 0; i < parts.length; i++) {
@@ -240,6 +206,7 @@ function markerBatch(root: T.Group, shape: T.BufferGeometry, parts: Marker[], ma
     const mesh = new T.InstancedMesh(shape, mat, capacity);
     mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
     mesh.visible = false;
+    mesh.castShadow = shadow;
     root.add(mesh);
     return mesh;
   };
@@ -279,9 +246,10 @@ function markerBatch(root: T.Group, shape: T.BufferGeometry, parts: Marker[], ma
 export class Snow {
   readonly root = new T.Group();
   private readonly markers: ReturnType<typeof markerBatch>[] = [];
-  private readonly updateGround = ground(this.root);
-  constructor() {
-    const box = new T.BoxGeometry(), plane = new T.PlaneGeometry(1, 1);
+  private readonly updateGround: ReturnType<typeof ground>;
+  constructor(tier: Tier = pickTier(false)) {
+    this.updateGround = ground(this.root, groundMaterial(tier));
+    const box = new T.BoxGeometry(), plane = new T.PlaneGeometry(1, 1, 5, 5), wide = new T.PlaneGeometry(1, 1, 28, 2);
     const posts: Marker[] = [], blue: Marker[] = [], orange: Marker[] = [], flags: Marker[] = [], jumps: Marker[] = [];
     const transform = new T.Object3D();
     const place = (parts: Marker[], d: number, x: number, y: number, w: number, h: number, l = 1, yaw = 0) => {
@@ -315,7 +283,7 @@ export class Snow {
         const x = lip.x + side * 3,
           y = height(x, lip.d);
         place(posts, lip.d, x, y + 1.2, 0.075, 3.55, 0.075);
-        place(jumps, lip.d, x + side * 0.34, y + 1.65, 0.66, 2.5);
+        place(jumps, lip.d, x + side * 0.34, y + 1.65, 0.66, 2.5, 1, side * 0.1);
         for (let k = 0; k < 13; k++) {
           const d = lip.d - k * 0.75;
           const a = new T.Vector3(x, height(x, d) + 0.035, -d);
@@ -343,15 +311,15 @@ export class Snow {
       y = height(x, LENGTH);
     for (const side of [-1, 1]) place(orange, LENGTH, x + side * 15, y + 3, 0.6, 11, 0.7);
     place(posts, LENGTH, x, y + 7, 30, 2.6, 0.65);
-    const finish = [{ d: LENGTH, matrix: new T.Matrix4().makeScale(21, 2.5, 1).setPosition(x, y + 7, 0.34 - LENGTH) }];
-    const clear = new T.MeshBasicMaterial({ color: 0x76ffe2, side: T.DoubleSide });
+    const finish = [{ d: LENGTH, matrix: new T.Matrix4().makeScale(21, 2.5, 1).setPosition(x, y + 7, 0.5 - LENGTH) }];
+    const clear = nylon(new T.MeshBasicMaterial({ color: 0x17dca6, side: T.DoubleSide }));
     this.markers.push(
-      markerBatch(this.root, box, posts, new T.MeshStandardMaterial({ color: 0x14212b })),
-      markerBatch(this.root, box, orange, new T.MeshBasicMaterial({ color: 0xff5917 })),
-      markerBatch(this.root, box, blue, new T.MeshBasicMaterial({ color: 0x0b79ba })),
-      markerBatch(this.root, plane, flags, cloth('◆  B D B'), clear),
-      markerBatch(this.root, plane, jumps, cloth('AIR  ↑')),
-      markerBatch(this.root, plane, finish, cloth('◆   FINISH   /   BLACK DIAMOND   ◆', true))
+      markerBatch(this.root, box, posts, new T.MeshStandardMaterial({ color: 0x14212b }), undefined, true),
+      markerBatch(this.root, box, orange, new T.MeshBasicMaterial({ color: 0xff4d08, toneMapped: false })),
+      markerBatch(this.root, box, blue, new T.MeshBasicMaterial({ color: 0x0a63f0, toneMapped: false })),
+      markerBatch(this.root, plane, flags, cloth('◆  B D B'), clear, true),
+      markerBatch(this.root, plane, jumps, cloth('AIR  ↑'), undefined, true),
+      markerBatch(this.root, wide, finish, cloth('◆   FINISH   /   BLACK DIAMOND   ◆', true))
     );
   }
   update(d: number, passed: Set<number>, orbit: boolean) {

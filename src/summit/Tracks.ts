@@ -1,16 +1,17 @@
 import * as T from 'three';
-import { height, smooth } from './course';
+import { clamp, height, smooth } from './course';
 import { SnowContact, Spray } from './Spray';
+import { trackMaterial } from './SnowMaterial';
 import { boardYaw } from './BoardLine';
 import type { Racer } from './run';
 
 const RIDERS = 5;
 const SEGMENTS = 96;
 const QUADS = RIDERS * (SEGMENTS + 1);
-const STRIDE = 8; // position.xyz, imprint.xyzw, wash
+const STRIDE = 12; // position.xyz, imprint.xyzw, wash, lie.xyzw
 
 function trace() {
-  return { d: -100, x: 0, width: 0, edge: 0, pressure: 0, wash: 0, slot: 0, air: false, joined: false };
+  return { d: -100, x: 0, width: 0, edge: 0, pressure: 0, wash: 0, heading: 0, slot: 0, air: false, joined: false };
 }
 
 // Every board leaves a compressed strip flanked by a cut edge and a bank
@@ -28,60 +29,21 @@ export class Tracks {
   private readonly positions = new T.InterleavedBufferAttribute(this.buffer, 3, 0);
   private readonly imprint = new T.InterleavedBufferAttribute(this.buffer, 4, 3);
   private readonly wash = new T.InterleavedBufferAttribute(this.buffer, 1, 7);
+  // Half width, sideways drift per metre and the slope across and downhill.
+  // The shader needs them to stand walls and lips up from the surface.
+  private readonly lie = new T.InterleavedBufferAttribute(this.buffer, 4, 8);
 
   constructor() {
     const geo = new T.BufferGeometry();
     geo.setAttribute('position', this.positions);
     geo.setAttribute('imprint', this.imprint);
     geo.setAttribute('wash', this.wash);
+    geo.setAttribute('lie', this.lie);
     const indices: number[] = [];
     for (let i = 0; i < QUADS * 4; i += 4) indices.push(i, i + 1, i + 2, i + 2, i + 1, i + 3);
     geo.setIndex(indices);
-    const mat = new T.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      side: T.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-      vertexShader: `
-        attribute vec4 imprint;
-        attribute float wash;
-        varying vec4 stamp;
-        varying float skid;
-        void main() {
-          vec4 p = modelViewMatrix * vec4(position,1.);
-          skid = wash;
-          stamp = vec4(imprint.xy, imprint.z*(1.-smoothstep(14.,42.,-p.z)),imprint.w);
-          gl_Position = projectionMatrix * p;
-        }`,
-      fragmentShader: `
-        varying vec4 stamp;
-        varying float skid;
-        void main(){
-          if (stamp.z < 0.) {
-            float shade = max(0., 1.-dot(stamp.xy,stamp.xy));
-            gl_FragColor = vec4(.095,.18,.29,-stamp.z*shade*shade);
-            return;
-          }
-          float v = stamp.y;
-          // A rolling edge cuts a line. A sideways board scuffs a wide,
-          // broken swathe of churned snow without two parallel grooves.
-          float x = stamp.x + (.012+.032*skid)*sin(v*8. + stamp.x*3.) + .014*sin(v*23.);
-          float u = abs(x);
-          float edge = clamp(1.+x*stamp.w*1.6,.12,1.35);
-          float grains = .5 + .28*sin(x*38.+v*15.) + .22*sin(x*51.-v*11.);
-          float grooves = .5+.18*grains+.07*sin(u*37.);
-          float cut = (1.-smoothstep(.02,.13,abs(u-.56)))*(1.-.83*skid);
-          float berm = 1.-smoothstep(.0,.17,abs(u-.77+.05*skid*grains));
-          float depth = (.39*grooves + .24*skid*grains)*(1.-smoothstep(.35,.76,u))+.41*cut;
-          vec3 color = mix(vec3(.28,.44,.62),vec3(1.),berm);
-          berm *= .85-.26*skid;
-          gl_FragColor = vec4(color,(depth+.82*berm)*stamp.z*edge);
-        }`
-    });
-    mat.forceSinglePass = true;
-    const decals = new T.Mesh(geo, mat);
+    const decals = new T.Mesh(geo, trackMaterial());
+    decals.receiveShadow = true;
     decals.frustumCulled = false;
     decals.renderOrder = 2;
     this.root.add(decals, this.spray.cloud);
@@ -95,6 +57,20 @@ export class Tracks {
     this.spray.reset();
   }
 
+  /** One pair of vertices across the track. */
+  private rib(k: number, x: number, d: number, width: number, pressure: number, edge: number, wash: number, heading: number) {
+    const left = height(x - width, d),
+      right = height(x + width, d);
+    const across = (right - left) / (2 * width),
+      along = (height(x, d + 0.3) - height(x, d - 0.3)) / 0.6;
+    for (let side = 0; side < 2; side++) {
+      this.positions.setXYZ(k + side, x + (side ? width : -width), (side ? right : left) + 0.018, -d);
+      this.imprint.setXYZW(k + side, side ? 1 : -1, d, pressure, edge);
+      this.wash.setX(k + side, wash);
+      this.lie.setXYZW(k + side, width, heading, across, along);
+    }
+  }
+
   // Reuse the trailing pair of vertices verbatim so adjacent strips
   // meet cleanly through turns. Split long frame intervals on steep bumps.
   private cut(r: Racer, x: number, d: number) {
@@ -104,10 +80,12 @@ export class Tracks {
     const { scrape, hip } = this.patch;
     const edge = Math.abs(r.edge);
     const wash = Math.max(scrape, Math.abs(hip));
-    const w = 0.19 - edge * 0.045 + scrape * 0.54 + Math.abs(hip) * 0.17 + Number(r.powder) * 0.08;
+    const w = 0.27 - edge * 0.045 + scrape * 0.5 + Math.abs(hip) * 0.17 + Number(r.powder) * 0.08;
     const intensity = 0.38 + 0.34 * edge + 0.21 * wash + 0.07 * r.load;
+    let heading = 0;
     if (dist > 0 && dist < 4) {
       const count = Math.ceil(dist / 0.7);
+      heading = clamp((x - t.x) / dist, -1.5, 1.5);
       const first = Math.min(count, SEGMENTS - t.slot);
       this.buffer.addUpdateRange((SEGMENTS * r.id + t.slot) * 4 * STRIDE, first * 4 * STRIDE);
       if (count > first) this.buffer.addUpdateRange(SEGMENTS * r.id * 4 * STRIDE, (count - first) * 4 * STRIDE);
@@ -119,22 +97,13 @@ export class Tracks {
         const churn = t.wash + (wash - t.wash) * fraction;
         const k = 4 * (SEGMENTS * r.id + t.slot);
         const previous = 4 * (SEGMENTS * r.id + ((t.slot + SEGMENTS - 1) % SEGMENTS)) + 2;
-        if (j === 1 && !t.joined) {
-          this.positions.setXYZ(k, t.x - t.width, height(t.x - t.width, t.d) + 0.018, -t.d);
-          this.positions.setXYZ(k + 1, t.x + t.width, height(t.x + t.width, t.d) + 0.018, -t.d);
-          this.imprint.setXYZW(k, -1, t.d, t.pressure, t.edge);
-          this.imprint.setXYZW(k + 1, 1, t.d, t.pressure, t.edge);
-          this.wash.setX(k, t.wash);
-          this.wash.setX(k + 1, t.wash);
-        } else {
-          this.buffer.array.copyWithin(k * STRIDE, previous * STRIDE, (previous + 2) * STRIDE);
-        }
-        this.positions.setXYZ(k + 2, cx - width, height(cx - width, cd) + 0.018, -cd);
-        this.positions.setXYZ(k + 3, cx + width, height(cx + width, cd) + 0.018, -cd);
-        this.imprint.setXYZW(k + 2, -1, cd, intensity, r.edge);
-        this.imprint.setXYZW(k + 3, 1, cd, intensity, r.edge);
-        this.wash.setX(k + 2, churn);
-        this.wash.setX(k + 3, churn);
+        // A fresh mark fades in instead of starting with a square end.
+        if (j === 1 && !t.joined) this.rib(k, t.x, t.d, t.width, 0, t.edge, t.wash, heading);
+        else this.buffer.array.copyWithin(k * STRIDE, previous * STRIDE, (previous + 2) * STRIDE);
+        this.rib(
+          k + 2, cx, cd, width, t.pressure + (intensity - t.pressure) * fraction, t.edge + (r.edge - t.edge) * fraction,
+          churn, t.joined ? t.heading + (heading - t.heading) * fraction : heading
+        );
         t.slot = (t.slot + 1) % SEGMENTS;
       }
     }
@@ -142,6 +111,7 @@ export class Tracks {
     t.d = d;
     t.width = w;
     t.wash = wash;
+    t.heading = heading;
     t.pressure = intensity;
     t.edge = r.edge;
     t.joined = dist > 0 && dist < 4;
@@ -171,6 +141,7 @@ export class Tracks {
         const dz = -across * sin + 1.3 * cos * end;
         this.positions.setXYZ(k + j, x + dx, y - dz * slope + dx * bank, -d + dz);
         this.imprint.setXYZW(k + j, side, end, shade, 0);
+        this.lie.setXYZW(k + j, 1, 0, bank, slope);
       }
       if (r.air || r.grind) {
         t.d = -100;
