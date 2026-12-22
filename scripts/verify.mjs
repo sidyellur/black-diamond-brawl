@@ -75,7 +75,7 @@ try {
   for (const script of ['verifySummit', 'verifyCarving', 'verifyRivals', 'verifyRails', 'verifyTrails', 'verifyTrailProgress', 'verifyFlight', 'verifyAerials', 'verifyContact', 'verifyKnockback', 'verifySwitch', 'verifyButter', 'verifyBoarder', 'verifyLongTrails', 'verifyBigAir', 'verifyFreestyle', 'verifySkillCombat', 'verifyPersonalities', 'verifyMountains', 'verifyProgression', 'verifyGhosts', 'verifyPractice', 'verifyNaturalRaceDriver', 'verifyBoost', 'verifyTreeStrikes', 'verifyStagger', 'verifyShove', 'verifyStrike', 'verifyPickups', 'verifyGrudges', 'verifyPowder', 'verifyIce', 'verifyChute', 'verifyFeel', 'verifySteerZones', 'verifyFlames']) {
     await step(script, () => run('node', ['--import', 'tsx', `scripts/${script}.ts`]));
   }
-  for (const script of ['verifyGround', 'verifyMarkers', 'verifyForest', 'verifyHighlights', 'verifyRenderWork']) {
+  for (const script of ['verifyGround', 'verifyMarkers', 'verifyForest', 'verifyHighlights', 'verifyRenderWork', 'verifyCamera']) {
     await step(script, () => run('node', ['--import', 'tsx', `scripts/${script}.ts`]));
   }
   await step('course solvability', () => run('npm', ['run', 'verify:solvability']));
