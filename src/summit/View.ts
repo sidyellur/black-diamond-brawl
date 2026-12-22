@@ -9,6 +9,8 @@ import { Landmarks } from './Landmarks';
 import { flightPitch } from './Flight';
 import { windup } from './Rivals';
 import { Tracks } from './Tracks';
+import { Airborne } from './Airborne';
+import { BoostFx } from './BoostFx';
 import { RenderScale } from './RenderScale';
 import { CameraRig } from './CameraRig';
 import { pickTier, type Tier } from './Quality';
@@ -34,6 +36,8 @@ export class View {
   private readonly tracks = new Tracks();
   private readonly rails = new Rails();
   private readonly landmarks = new Landmarks();
+  private readonly airborne: Airborne;
+  private readonly boost: BoostFx;
   private ghost?: Boarder;
   private readonly ghostMaterial = new T.MeshBasicMaterial({
     color: 0x12d9f7,
@@ -88,6 +92,9 @@ export class View {
       return rider;
     });
     this.hero = this.riders[0].root;
+    this.airborne = new Airborne(this.tier);
+    this.boost = new BoostFx(this.tier);
+    this.scene.add(this.airborne.root, this.boost.fire);
     this.resize();
   }
 
@@ -110,6 +117,8 @@ export class View {
     this.rig.reset();
     this.scale.reset();
     this.tracks.reset();
+    this.airborne.reset();
+    this.boost.reset();
   }
 
   private makeGhost() {
@@ -240,6 +249,8 @@ export class View {
     this.rig.update(cam, run, dt, wind, soil, intro, finish, replay);
     this.forest.update(d, p.x, orbiting, cam, this.light);
     this.horizon.update(cam);
+    this.boost.update(run, this.hero, dt, this.reduced);
+    this.airborne.update(run, cam.position, dt, this.renderer.domElement.height, this.reduced);
     this.tracks.tick(run.racers, dt, this.renderer.domElement.height, this.reduced, visibleMask);
     this.renderer.render(this.scene, cam);
   }
