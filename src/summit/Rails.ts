@@ -1,59 +1,10 @@
 import * as T from 'three';
 import { mulberry32 } from '../track/prng';
+import { lightUniforms } from './Light';
 import { height, smooth } from './course';
 import { type Rail, rails, railX, railY, RAIL_POP } from './railsModel';
 import type { Racer } from './run';
-
-type Point = [number, number, number];
-
-// Each thirty-metre park feature is one rigid mesh, plus its two printed
-// faces. Generate the bevels along the same curve the board will follow.
-class Surface {
-  private positions: number[] = [];
-  private colors: number[] = [];
-  private indices: number[] = [];
-  private uv: number[] = [];
-  private readonly color = new T.Color();
-
-  quad(a: Point, b: Point, c: Point, d: Point, tint: number, v0 = 0, v1 = 1) {
-    const first = this.positions.length / 3;
-    this.positions.push(...a, ...b, ...c, ...d);
-    this.uv.push(0, v0, 1, v0, 1, v1, 0, v1);
-    this.color.setHex(tint);
-    for (let j = 0; j < 4; j++) this.colors.push(this.color.r, this.color.g, this.color.b);
-    this.indices.push(first, first + 1, first + 2, first, first + 2, first + 3);
-  }
-
-  box(x: number, y: number, d: number, w: number, h: number, l: number, color: number) {
-    const corners: Point[] = [];
-    for (const dy of [0, h])
-      for (const [dx, dz] of [
-        [-1, 1],
-        [1, 1],
-        [1, -1],
-        [-1, -1]
-      ]) {
-        corners.push([x + (dx * w) / 2, y + dy, (dz * l) / 2 - d]);
-      }
-    for (let j = 0; j < 4; j++) {
-      const next = (j + 1) % 4;
-      this.quad(corners[j], corners[next], corners[next + 4], corners[j + 4], color);
-    }
-    this.quad(corners[4], corners[5], corners[6], corners[7], color);
-  }
-
-  mesh(material: T.Material) {
-    const geo = new T.BufferGeometry();
-    geo.setAttribute('position', new T.Float32BufferAttribute(this.positions, 3));
-    geo.setAttribute('color', new T.Float32BufferAttribute(this.colors, 3));
-    geo.setAttribute('uv', new T.Float32BufferAttribute(this.uv, 2));
-    geo.setIndex(this.indices);
-    geo.computeVertexNormals();
-    const mesh = new T.Mesh(geo, material);
-    mesh.castShadow = mesh.receiveShadow = true;
-    return mesh;
-  }
-}
+import { type Finish, PAINT, type Point, propMaterial, Shape, SNOW, SNOW_FINISH, STEEL } from './Surfaces';
 
 function print(width: number, height: number, paint: (c: CanvasRenderingContext2D) => void) {
   const canvas = document.createElement('canvas');
@@ -66,51 +17,58 @@ function print(width: number, height: number, paint: (c: CanvasRenderingContext2
   return map;
 }
 
+// Low-friction sheet over a steel frame. Hundreds of boards have polished
+// the middle, dragged wax along it and worn the paint thin.
 function deckMap() {
   return print(128, 2048, (c) => {
     const rand = mulberry32(9183);
-    c.fillStyle = '#028598';
-    c.fillRect(0, 0, 128, 2048);
     const lip = 2048 * (1 - RAIL_POP);
-    c.fillStyle = '#ffbc12';
+    c.fillStyle = '#08a0a8';
+    c.fillRect(0, 0, 128, 2048);
+    c.fillStyle = '#f2a81f';
     c.fillRect(0, 0, 128, lip);
-    // Steel coping, oxide, welds, wax streaks and long scratches.
-    for (const x of [0, 110]) {
-      const tube = c.createLinearGradient(x, 0, x + 18, 0);
-      for (const [n, tint] of [
-        [0, '#143e51'],
-        [0.18, '#789aaf'],
-        [0.43, '#edf9ff'],
-        [0.72, '#89afbe'],
-        [1, '#163242']
-      ] as const)
-        tube.addColorStop(n, tint);
-      c.fillStyle = tube;
-      c.fillRect(x, 0, 18, 2048);
-    }
-    c.fillStyle = '#082536';
-    c.fillRect(30, 0, 68, 2048);
-    c.fillStyle = '#2d5463';
-    c.fillRect(34, 0, 60, 2048);
-    for (let y = 90; y < 2048; y += 180) {
-      c.fillStyle = '#142633';
-      c.fillRect(18, y, 92, 4);
-      c.fillStyle = '#e2f1ee';
-      for (const x of [21, 101]) c.fillRect(x, y + 9, 6, 6);
-    }
-    for (let i = 0; i < 1600; i++) {
-      c.fillStyle = i % 3 ? 'rgba(235,255,255,.17)' : 'rgba(2,34,53,.29)';
-      c.fillRect(rand() * 128, rand() * 2048, 0.5 + rand() * 1.6, rand() * 52);
+    // Faded blotches first, so the stencils and scratches sit on top.
+    for (let i = 0; i < 260; i++) {
+      const y = rand() * 2048,
+        h = 30 + rand() * 190;
+      c.fillStyle = i % 2 ? 'rgba(255,255,255,.035)' : 'rgba(0,28,40,.05)';
+      c.fillRect(rand() * 110, y, 10 + rand() * 60, h);
     }
     for (let y = 106; y < 2040; y += 114) {
-      c.strokeStyle = y < lip ? '#ffe369' : '#31ffe3';
-      c.lineWidth = 12;
+      c.strokeStyle = y < lip ? '#fff0b0' : '#5cffee';
+      c.lineWidth = 13;
       c.beginPath();
-      c.moveTo(41, y + 21);
-      c.lineTo(64, y - 17);
-      c.lineTo(87, y + 21);
+      c.moveTo(33, y + 24);
+      c.lineTo(64, y - 18);
+      c.lineTo(95, y + 24);
       c.stroke();
     }
+    for (let i = 0; i < 2100; i++) {
+      const x = 64 + (rand() + rand() + rand() - 1.5) * 74;
+      c.fillStyle = i % 3 ? 'rgba(226,244,246,' + (0.05 + rand() * 0.16) + ')' : 'rgba(3,34,46,.15)';
+      c.fillRect(x, rand() * 2048, 0.4 + rand() * 1.3, 8 + rand() ** 3 * 240);
+    }
+    // Joints between sheets, each held by four countersunk bolts.
+    for (let y = 102; y < 2048; y += 204.8) {
+      c.fillStyle = 'rgba(4,20,27,.8)';
+      c.fillRect(0, y, 128, 2.5);
+      c.fillStyle = 'rgba(255,255,255,.3)';
+      c.fillRect(0, y + 2.5, 128, 1);
+      for (const x of [10, 113])
+        for (const dy of [-11, 10]) {
+          c.fillStyle = '#16262c';
+          c.fillRect(x, y + dy, 5, 6);
+          c.fillStyle = '#d4dfe0';
+          c.fillRect(x + 1, y + dy + 1, 3, 3);
+        }
+    }
+    const shade = c.createLinearGradient(0, 0, 128, 0);
+    shade.addColorStop(0, 'rgba(0,20,28,.42)');
+    shade.addColorStop(0.09, 'rgba(0,20,28,0)');
+    shade.addColorStop(0.91, 'rgba(0,20,28,0)');
+    shade.addColorStop(1, 'rgba(0,20,28,.42)');
+    c.fillStyle = shade;
+    c.fillRect(0, 0, 128, 2048);
   });
 }
 
@@ -142,86 +100,178 @@ function bannerMap() {
   });
 }
 
-function build(rail: Rail, metal: T.Material, deck: T.Material, banner: T.Material) {
-  const group = new T.Group();
-  const steel = new Surface(),
-    top = new Surface();
-  const point = (d: number, u: number, dy: number): Point => [railX(rail, d) + u, railY(rail, d) + dy, -d];
-  const length = rail.end - rail.start;
-  const width = (t: number) => 0.49 + 0.42 * (1 - smooth(0, 0.13, t));
-  const segments = 50;
-  for (let i = 0; i < segments; i++) {
-    const t = i / segments,
-      u = (i + 1) / segments;
-    const a = rail.start + length * t,
-      b = rail.start + length * u;
-    const w = width(t),
-      v = width(u);
-    top.quad(point(a, -w, 0), point(a, w, 0), point(b, v, 0), point(b, -v, 0), 0xffffff, t, u);
-    const paint = t >= RAIL_POP ? 0xffb411 : 0x00d6c0;
-    for (const sign of [-1, 1]) {
-      const edge = (y: number, z: number, offset: number, color: number) => {
-        steel.quad(
-          point(a, sign * (w + offset), y),
-          point(b, sign * (v + offset), y),
-          point(b, sign * (v + offset), z),
-          point(a, sign * (w + offset), z),
-          color
-        );
-      };
-      edge(0, -0.056, 0, 0xb0d0dc);
-      edge(-0.056, -0.116, 0, paint);
-      edge(-0.116, -0.24, -0.04, 0x103b4a);
-      edge(-0.24, -0.28, -0.04, paint);
-    }
-    if (i > 0 && i % 5 === 0) {
-      const x = railX(rail, a);
-      const low = height(x, a) - 0.13,
-        h = railY(rail, a) - low;
-      if (h > 0.3) {
-        steel.box(x, low, a, 0.97, 0.2, 0.55, 0x142e43);
-        steel.box(x, low, a, 0.36, h - 0.04, 0.25, 0x153749);
-        steel.box(x, low + 0.2, a, 0.4, 0.08, 0.28, paint);
-        steel.box(x, low + h - 0.31, a, 0.91, 0.13, 0.38, 0x245365);
-      }
-    }
-  }
+const COPING: Finish = { color: 0xe3eaec, layer: STEEL, rough: 0.24, metal: 0.72, tile: 1.6 };
+const CYAN: Finish = { color: 0x08bdb2, layer: PAINT, rough: 0.36, tile: 1.7, frost: 0.2 };
+const AMBER: Finish = { color: 0xf2a313, layer: PAINT, rough: 0.36, tile: 1.7, frost: 0.2 };
+const FRAME: Finish = { color: 0x4d5a61, layer: STEEL, rough: 0.5, metal: 0.55, tile: 1.1, frost: 0.62 };
+const DYE: Finish = { color: 0x10cbbd, layer: SNOW, rough: 0.9, tile: 0.9 };
+const DYE_EDGE: Finish = { color: 0x0b5a6c, layer: SNOW, rough: 0.9, tile: 0.9 };
 
-  // Arrow decals follow the entry arc, so even on steep sections they
+const SEGMENTS = 50;
+const POP_SEGMENT = Math.round(SEGMENTS * RAIL_POP);
+
+/** Coping, skirt and box beam, all swept along the curve the board follows. */
+function chassis(s: Shape, rail: Rail, width: (t: number) => number) {
+  const length = rail.end - rail.start;
+  const sweep = (sign: number, from: number, to: number, section: [out: number, dy: number][]) =>
+    s.sheet(
+      section.map(([out, dy]) => {
+        const row: Point[] = [];
+        for (let i = from; i <= to; i++) {
+          const t = i / SEGMENTS,
+            d = rail.start + length * t;
+          row.push([railX(rail, d) + sign * (width(t) + out), railY(rail, d) + dy, -d]);
+        }
+        return sign > 0 ? row : row.reverse();
+      })
+    );
+  for (const sign of [-1, 1]) {
+    s.use(COPING);
+    sweep(sign, 0, SEGMENTS, [[0.006, -0.098], [0.04, -0.084], [0.055, -0.048], [0.038, -0.013], [0, 0]]);
+    s.use(CYAN);
+    sweep(sign, 0, POP_SEGMENT, [[-0.012, -0.245], [0.004, -0.235], [0.004, -0.09]]);
+    s.use(AMBER);
+    sweep(sign, POP_SEGMENT, SEGMENTS, [[-0.012, -0.245], [0.004, -0.235], [0.004, -0.09]]);
+    s.use(FRAME, 0x2c363c);
+    sweep(sign, 0, SEGMENTS, [[-0.2, -0.37], [-0.13, -0.36], [-0.13, -0.235]]);
+  }
+}
+
+/** A splayed trestle, bolted under the beam and dug into the snow. */
+function trestle(s: Shape, rail: Rail, d: number, paint: Finish) {
+  const x = railX(rail, d),
+    top = railY(rail, d) - 0.3;
+  if (top - height(x, d) < 0.05) return;
+  s.use(FRAME).box(x, top - 0.02, -d, 0.86, 0.1, 0.2);
+  const feet: Point[] = [];
+  for (const f of [-1, 1]) {
+    const foot = x + f * 0.68,
+      ground = height(foot, d);
+    s.use(FRAME).rod([x + f * 0.32, top, -d], [foot, ground - 0.2, -d], 0.045, 0.045, 7);
+    s.use(paint).rod([x + f * 0.36, top - 0.05, -d], [x + f * 0.42, top - 0.17, -d], 0.058, 0.058, 7);
+    feet.push([foot, ground, -d]);
+    // Snow packed around each foot by the shapers' shovels.
+    const ring = (r: number, y: number): Point[] =>
+      Array.from({ length: 9 }, (_, i) => {
+        const t = (i / 9) * Math.PI * 2,
+          k = r * (1 + 0.18 * Math.sin(i * 2.4 + d));
+        return [foot + Math.cos(t) * k, ground + y, -d - Math.sin(t) * k * 1.25];
+      });
+    s.use(SNOW_FINISH).sheet([ring(0.5, -0.12), ring(0.34, 0.05), ring(0.14, 0.13), ring(0.01, 0.15)], true);
+  }
+  const mid = (a: Point, k: number): Point => [x + (a[0] - x) * k, top + (a[1] - top) * k, a[2]];
+  s.use(FRAME).rod(mid(feet[0], 0.78), mid(feet[1], 0.78), 0.028, 0.028, 5);
+}
+
+/** The shaped snow that leads onto the feature and buries its first metres.
+ * It never rises above the deck, which alone decides where a board rides. */
+function lead(s: Shape, rail: Rail, width: (t: number) => number) {
+  const reach = 5.4,
+    steps = 9;
+  const length = rail.end - rail.start;
+  s.use(SNOW_FINISH);
+  for (const sign of [-1, 1]) {
+    const rows = [
+      [0.95, -0.1, 0],
+      [0.62, 0.04, 0.16],
+      [0.3, 0, 0.66],
+      [0.06, 0, 1]
+    ].map(([out, lift, share], j) => {
+      const row: Point[] = [];
+      for (let i = 0; i <= steps; i++) {
+        const q = i / steps,
+          d = rail.start - 0.5 + (reach + 0.5) * q;
+        const u = Math.max(0, (d - rail.start) / length);
+        const x = railX(rail, d) + sign * (width(u) + out * (0.55 + 0.45 * Math.min(1, q * 4)) * (1 + 0.1 * Math.sin(i * 2.1 + j)));
+        const ground = height(x, d),
+          deck = railY(rail, d) - 0.1;
+        const fill = share * (1 - smooth(0.52, 1, q));
+        row.push([x, ground + lift + Math.max(0, deck - ground) * fill - (q === 1 ? 0.12 : 0), -d]);
+      }
+      return sign > 0 ? row : row.reverse();
+    });
+    s.sheet(rows);
+  }
+  const lip: Point[][] = [-1.3, -0.7, 0.02].map((s0, j) => {
+    const d = rail.start + s0;
+    return [-1, -0.5, 0, 0.5, 1].map((u): Point => {
+      const x = railX(rail, d) + u * (1.12 + (j === 2 ? -0.18 : 0));
+      return [x, height(x, d) + [-0.06, 0.02, 0.034][j], -d];
+    });
+  });
+  s.sheet(lip);
+}
+
+function arrows(s: Shape, rail: Rail) {
+  // Dyed arrows follow the entry arc, so even on steep sections they
   // point at the part of the rail that actually catches a grounded rider.
   for (const gap of [3.2, 6, 8.8, 11.6]) {
     const d = rail.start - gap;
-    const snow = (u: number, s: number, y: number): Point => {
-      const x = railX(rail, d + s) + u;
-      return [x, height(x, d + s) + y, -d - s];
+    const snow = (u: number, t: number, y: number): Point => {
+      const x = railX(rail, d + t) + u;
+      return [x, height(x, d + t) + y, -d - t];
     };
     for (const side of [-1, 1]) {
-      steel.quad(
-        snow(0, 0.12, 0.057),
-        snow(1.17 * side, -0.74, 0.057),
-        snow(1.17 * side, -0.12, 0.057),
-        snow(0, 0.74, 0.057),
-        0x092e3c
-      );
-      steel.quad(
-        snow(0, 0.22, 0.074),
-        snow(1.06 * side, -0.56, 0.074),
-        snow(1.06 * side, -0.16, 0.074),
-        snow(0, 0.62, 0.074),
-        0x12e3c8
-      );
+      const chevron = (finish: Finish, tip: number, wide: number, grow: number, y: number) => {
+        const p = [snow(0, tip - grow, y), snow(wide * side, tip - 0.8 - grow, y), snow(wide * side, tip - 0.4 + grow, y), snow(0, tip + 0.4 + grow, y)];
+        s.use(finish).face(side > 0 ? p : p.reverse());
+      };
+      chevron(DYE_EDGE, 0.22, 1.17, 0.1, 0.066);
+      chevron(DYE, 0.22, 1.06, 0, 0.082);
     }
   }
+}
+
+function build(rail: Rail, metal: T.Material, deck: T.Material, banner: T.Material, flags: Record<number, T.BufferGeometry>) {
+  const group = new T.Group();
+  const s = new Shape();
+  const length = rail.end - rail.start;
+  const width = (t: number) => 0.49 + 0.42 * (1 - smooth(0, 0.13, t));
+  chassis(s, rail, width);
+  for (let i = 5; i < SEGMENTS; i += 5) trestle(s, rail, rail.start + (length * i) / SEGMENTS, i < POP_SEGMENT ? CYAN : AMBER);
+  lead(s, rail, width);
+  arrows(s, rail);
+
+  // The riding surface itself. Rows are sampled from the same functions as
+  // the physics, so the board never floats over it or sinks in.
+  const position: number[] = [],
+    normal: number[] = [],
+    uv: number[] = [],
+    index: number[] = [];
+  for (let i = 0; i <= SEGMENTS; i++) {
+    const t = i / SEGMENTS,
+      d = rail.start + length * t,
+      w = width(t);
+    const x = railX(rail, d),
+      y = railY(rail, d);
+    const slope = (railY(rail, d + 0.1) - railY(rail, d - 0.1)) / 0.2,
+      n = Math.hypot(1, slope);
+    for (const f of [-1, 1]) {
+      position.push(x + f * w, y, -d);
+      normal.push(0, 1 / n, slope / n);
+      uv.push((f + 1) / 2, t);
+    }
+    const k = i * 2;
+    if (i) index.push(k - 2, k - 1, k + 1, k - 2, k + 1, k);
+  }
+  const top = new T.BufferGeometry();
+  top.setAttribute('position', new T.Float32BufferAttribute(position, 3));
+  top.setAttribute('normal', new T.Float32BufferAttribute(normal, 3));
+  top.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+  top.setIndex(index);
 
   const d = rail.start + 0.65;
   const x = railX(rail, d) + rail.side * 1.44;
   const y = height(x, d);
-  steel.box(x, y - 0.15, d, 0.075, 3.18, 0.075, 0x113040);
-  steel.box(x, y - 0.05, d, 0.18, 0.55, 0.18, 0x0ec9b6);
-  const flag = new T.Mesh(new T.PlaneGeometry(0.88, 2.64), banner);
-  flag.position.set(x + rail.side * 0.45, y + 1.65, -d);
+  s.use(FRAME, 0x2c363c).rod([x, y - 0.3, -d], [x, y + 3.1, -d], 0.038, 0.026, 7, true);
+  s.use(CYAN).rod([x, y - 0.1, -d], [x, y + 0.5, -d], 0.085, 0.085, 8, true);
+  const flag = new T.Mesh(flags[rail.side], banner);
+  flag.position.set(x, y + 1.65, -d);
   flag.rotation.y = -rail.side * 0.15;
-  group.add(steel.mesh(metal), top.mesh(deck), flag);
+  const frame = new T.Mesh(s.geometry(), metal),
+    sheet = new T.Mesh(top, deck);
+  for (const mesh of [frame, sheet]) mesh.castShadow = mesh.receiveShadow = true;
+  group.add(frame, sheet, flag);
   return group;
 }
 
@@ -274,26 +324,39 @@ export class Rails {
   readonly root = new T.Group();
   private readonly features: T.Group[];
   private readonly sparks = new Filings();
+  private readonly flutter = { value: 1 };
   constructor() {
-    const metal = new T.MeshPhongMaterial({
-      vertexColors: true,
-      side: T.DoubleSide,
-      shininess: 30,
-      specular: 0x394f56
+    const deck = new T.MeshStandardMaterial({ map: deckMap(), roughness: 0.4, metalness: 0.12 });
+    const print = bannerMap();
+    // Sun shines through the cloth, so it keeps some of its own light.
+    const banner = new T.MeshStandardMaterial({
+      map: print,
+      emissiveMap: print,
+      emissive: 0x8a8a8a,
+      roughness: 0.85,
+      side: T.DoubleSide
     });
-    const deck = new T.MeshPhongMaterial({
-      map: deckMap(),
-      side: T.DoubleSide,
-      shininess: 55,
-      specular: 0x8caab8
-    });
-    const banner = new T.MeshBasicMaterial({ map: bannerMap(), side: T.DoubleSide });
-    this.features = rails.map((rail) => build(rail, metal, deck, banner));
+    banner.onBeforeCompile = (shader) => {
+      shader.uniforms.windTime = lightUniforms.windTime;
+      shader.uniforms.flutter = this.flutter;
+      shader.vertexShader = ('uniform float windTime, flutter;\n' + shader.vertexShader).replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        float slack = abs(position.x) * flutter;
+        transformed.z += slack * (.13 * sin(windTime * 5.3 - abs(position.x) * 5. + position.y * 1.7 + modelMatrix[3].z)
+          + .05 * sin(windTime * 11.7 + position.y * 4.3));`
+      );
+    };
+    banner.customProgramCacheKey = () => 'summit-rail-banner';
+    const cloth = (side: number) => new T.PlaneGeometry(0.88, 2.64, 5, 7).translate(side * 0.45, 0, 0);
+    const flags = { [-1]: cloth(-1), 1: cloth(1) };
+    this.features = rails.map((rail) => build(rail, propMaterial(), deck, banner, flags));
     this.root.add(...this.features, this.sparks.mesh);
   }
   update(player: Racer, _dt: number, reduced: boolean) {
     for (const rail of rails)
       this.features[rail.index].visible = rail.start < player.d + 155 && rail.end > player.d - 70;
+    this.flutter.value = reduced ? 0 : 1;
     this.sparks.update(player, reduced);
   }
 }
