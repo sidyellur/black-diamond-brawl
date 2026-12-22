@@ -1,648 +1,58 @@
-import {
-  BufferGeometry,
-  Color,
-  Euler,
-  Float32BufferAttribute,
-  Group,
-  Matrix4,
-  Mesh,
-  MeshStandardMaterial,
-  Quaternion,
-  Vector3
-} from 'three';
+import { Bone, Color, DetachedBindMode, Euler, Group, Matrix4, Mesh, Quaternion, Skeleton, SkinnedMesh, Sphere, Vector3 } from 'three';
 import { SLAM_PROGRESS } from './Contact';
 import { smooth } from './course';
 import type { Grab } from './Freestyle';
+import { boardMaterial, riderMaterial } from './RiderMaterials';
+import {
+  ARM, ARM_SPLAY, bindPose, CHEST, deckGeometry, FOOT, FOREARM, HAND, HEAD, HEAD_Y, HEAD_Z, HEM, HIP_X, HIP_Y, HIPS, HOOD,
+  type Kit, LEG, LIMBS, PER_SIDE, riderGeometry, SHIN, SHOULDER, SHOULDER_X, SHOULDER_Y, SLEEVE, THIGH
+} from './RiderMesh';
 
 type Vec = [number, number, number];
-// Height, left/right radius, front/back radius, front offset, lateral offset.
-type Ring = [number, number, number, number?, number?];
-type Paint = number | Color;
-const ink = 0x122033,
-  sole = 0x0a1421,
-  steel = 0x86a2af;
-const pants = 0x233951,
-  knee = 0x364b63,
-  pearl = 0xf5f7f5,
-  amber = 0xff9120;
-const tone = (color: Paint, n: number) => new Color(color).multiplyScalar(n);
-const tau = 2 * Math.PI;
 
-/** A rigid part, including all its details, shares one indexed mesh and draw. */
-class Part {
-  private pos: number[] = [];
-  private color: number[] = [];
-  private ix: number[] = [];
-  private matrix = new Matrix4();
-  private v = new Vector3();
-  private c = new Color();
+/** The player's gear. Jacket and board take the equipped colours. */
+const hero = { pants: 0x4c5664, helmet: 0xe9eced, gloves: 0x1b2027, accent: 0xffc24a, lens: 0x2f9be0, coating: 0xff7a3c, gaiter: 0x222a35 };
+/** Rivals differ in cut, trousers and helmet, never in jacket dominance. */
+const rivals: Record<number, Partial<Kit>> = {
+  0x008476: { pants: 0x6f6450, helmet: 0x20262b, accent: 0xf2f4ee, lens: 0xe08a2a, coating: 0x4be0a0 },
+  0x6535cf: { pants: 0x363b45, helmet: 0xe4e4ea, accent: 0xd8ff4a, lens: 0x7a5cf0, coating: 0x3fe0ff, puffer: true },
+  0x1684eb: { pants: 0x8d9196, helmet: 0xf0f2f3, accent: 0xff6a3a, lens: 0xb9c4cc, coating: 0x4aa8ff },
+  0xffac13: { pants: 0x2a3a34, helmet: 0x23272c, accent: 0x1c2530, lens: 0xd2452c, coating: 0xffd05a, puffer: true }
+};
 
-  constructor(readonly low: boolean) {}
-
-  place(at: Vec = [0, 0, 0], angle: Vec = [0, 0, 0]): void {
-    this.matrix.makeRotationFromEuler(new Euler(...angle, 'YXZ')).setPosition(...at);
-  }
-  private add(p: Vec, color: Paint): number {
-    this.v.set(...p).applyMatrix4(this.matrix);
-    this.pos.push(this.v.x, this.v.y, this.v.z);
-    this.c.set(color);
-    this.color.push(this.c.r, this.c.g, this.c.b);
-    return this.pos.length / 3 - 1;
-  }
-  private connect(a: number, b: number, c: number, d: number) {
-    this.ix.push(a, b, c, b, d, c);
-  }
-  quad(a: Vec, b: Vec, c: Vec, d: Vec, color: Paint): void {
-    this.connect(this.add(a, color), this.add(b, color), this.add(c, color), this.add(d, color));
-  }
-
-  /** Tailored cylindrical sections. A partial sweep makes a stripe or patch
-   * which stays flush to the shell, even across a change of radius. */
-  shell(rings: Ring[], color: Paint | Paint[], slices = 14, start = 0, end = tau): void {
-    const full = end - start >= tau;
-    const n = this.low ? Math.max(full ? 6 : 1, Math.ceil(slices * 0.52)) : slices;
-    const stride = full ? n : n + 1;
-    let previous = 0;
-    rings.forEach(([y, w, d, z = 0, x = 0], i) => {
-      const row = this.pos.length / 3;
-      const paint = Array.isArray(color) ? color[i] : color;
-      for (let j = 0; j < stride; ++j) {
-        const a = start + (j * (end - start)) / n;
-        this.add([x + w * Math.sin(a), y, z + d * Math.cos(a)], paint);
-      }
-      if (i)
-        for (let j = 0; j < n; ++j) {
-          const k = (j + 1) % stride;
-          this.connect(previous + j, previous + k, row + j, row + k);
-        }
-      previous = row;
-    });
-    if (!full) return;
-    // Flat ends keep hems and soles crisp.
-    for (const i of [0, rings.length - 1]) {
-      const [y, w, d, z = 0, x = 0] = rings[i];
-      const paint = Array.isArray(color) ? color[i] : color;
-      const center = this.add([x, y, z], paint);
-      for (let j = 0; j < n; j++) {
-        const a = (tau * j) / n;
-        this.add([x + w * Math.sin(a), y, z + d * Math.cos(a)], paint);
-      }
-      for (let j = 0; j < n; j++) {
-        const a = center + j + 1,
-          b = center + ((j + 1) % n) + 1;
-        if (i) this.ix.push(center, a, b);
-        else this.ix.push(center, b, a);
-      }
-    }
-  }
-
-  /** Rounded equipment pads and stitching. */
-  pad([x, y, z]: Vec, [w, h, d]: Vec, color: Paint, sides = 8): void {
-    this.shell(
-      [
-        [y - h, w * 0.65, d * 0.65, z, x],
-        [y - h * 0.55, w, d, z, x],
-        [y + h * 0.55, w, d, z, x],
-        [y + h, w * 0.65, d * 0.65, z, x]
-      ],
-      color,
-      sides
-    );
-  }
-  mesh(mat: MeshStandardMaterial): Mesh {
-    const g = new BufferGeometry();
-    g.setAttribute('position', new Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('color', new Float32BufferAttribute(this.color, 3));
-    g.setIndex(this.ix);
-    g.computeVertexNormals();
-    const mesh = new Mesh(g, mat);
-    mesh.castShadow = mesh.receiveShadow = true;
-    return mesh;
+/** Builds bone matrices in the rider's own frame. World matrices this far
+ * down the mountain would lose the precision that keeps cloth still. */
+class LocalSkeleton extends Skeleton {
+  private readonly offset = new Matrix4();
+  override update() {
+    for (let i = 0; i < this.bones.length; i++)
+      this.offset.multiplyMatrices(this.bones[i].matrix, this.boneInverses[i]).toArray(this.boneMatrices!, i * 16);
+    if (this.boneTexture) this.boneTexture.needsUpdate = true;
   }
 }
 
-function deck(b: Part, paint: number): void {
-  // A sidecut, a slightly cambered waist and rockered tips, in metres.
-  const sections: Vec[] = [
-    [-0.81, 0.083, 0.018],
-    [-0.797, 0.076, 0.081],
-    [-0.767, 0.058, 0.125],
-    [-0.718, 0.031, 0.149],
-    [-0.634, 0.011, 0.153],
-    [-0.512, 0.009, 0.148],
-    [-0.28, 0.009, 0.135],
-    [0, 0.012, 0.127],
-    [0.28, 0.009, 0.135],
-    [0.512, 0.009, 0.148],
-    [0.634, 0.012, 0.153],
-    [0.714, 0.03, 0.148],
-    [0.761, 0.052, 0.122],
-    [0.789, 0.066, 0.075],
-    [0.798, 0.07, 0.018]
-  ];
-  for (let i = 1; i < sections.length; ++i) {
-    const [s, y, a] = sections[i - 1],
-      [e, h, c] = sections[i];
-    const top = i < 5 || i > 10 ? paint : i === 5 || i === 10 ? pearl : ink;
-    b.quad([a, y + 0.009, s], [-a, y + 0.009, s], [c, h + 0.009, e], [-c, h + 0.009, e], top);
-    b.quad(
-      [-a, y - 0.009, s],
-      [a, y - 0.009, s],
-      [-c, h - 0.009, e],
-      [c, h - 0.009, e],
-      i > 5 && i < 10 ? paint : ink
-    );
-    for (const k of [-1, 1]) {
-      b.quad(
-        [k * a, y - 0.009 * k, s],
-        [k * a, y + 0.009 * k, s],
-        [k * c, h - 0.009 * k, e],
-        [k * c, h + 0.009 * k, e],
-        sole
-      );
-      if (!b.low)
-        b.quad(
-          [k * a + 0.004 - k * 0.004, y + 0.01, s],
-          [k * a - 0.004 - k * 0.004, y + 0.01, s],
-          [k * c + 0.004 - k * 0.004, h + 0.01, e],
-          [k * c - 0.004 - k * 0.004, h + 0.01, e],
-          k > 0 ? pearl : amber
-        );
+/** A damped spring for everything that arrives late. */
+class Lag {
+  x = 0;
+  private v = 0;
+  constructor(private readonly stiffness: number, private readonly damping: number, private readonly limit: number) {}
+  step(target: number, dt: number) {
+    if (!dt) return this.x;
+    const n = Math.ceil(dt / 0.012),
+      h = dt / n;
+    for (let i = 0; i < n; i++) {
+      this.v += ((target - this.x) * this.stiffness - this.v * this.damping) * h;
+      this.x += this.v * h;
     }
-  }
-  for (const k of [-1, 1]) {
-    b.place();
-    const [tip, height, radius] = sections[k > 0 ? sections.length - 1 : 0];
-    b.quad(
-      [-k * radius, height - 0.009, tip],
-      [k * radius, height - 0.009, tip],
-      [-k * radius, height + 0.009, tip],
-      [k * radius, height + 0.009, tip],
-      sole
-    );
-    for (let i = 0; i < 3; ++i) {
-      const z = (0.539 + i * 0.032) * k;
-      b.quad(
-        [0.075, 0.022, z - 0.023],
-        [-0.075, 0.022, z + 0.023],
-        [0.075, 0.022, z - 0.008],
-        [-0.075, 0.022, z + 0.038],
-        i === 1 ? amber : ink
-      );
+    if (Math.abs(this.x) > this.limit) {
+      this.x = Math.sign(this.x) * this.limit;
+      this.v = 0;
     }
-    // Duck stance, with an outward turn of each foot.
-    b.place([0, 0, 0.286 * k], [0, Math.PI / 2 - 0.235 * k, 0]);
-    b.shell(
-      [
-        [0.018, 0.074, 0.157],
-        [0.035, 0.08, 0.163],
-        [0.053, 0.073, 0.156]
-      ],
-      sole,
-      10
-    );
-    b.shell(
-      [
-        [0.052, 0.068, 0.153],
-        [0.065, 0.072, 0.148]
-      ],
-      steel,
-      10
-    );
-    b.shell(
-      [
-        [0.065, 0.068, 0.15],
-        [0.109, 0.07, 0.145],
-        [0.14, 0.075, 0.101, -0.026],
-        [0.185, 0.073, 0.081, -0.052],
-        [0.25, 0.073, 0.08, -0.06]
-      ],
-      ink,
-      10
-    );
-    // Highback, ankle harness and toe strap.
-    b.shell(
-      [
-        [0.05, 0.078, 0.161],
-        [0.13, 0.083, 0.174],
-        [0.218, 0.071, 0.168],
-        [0.233, 0.047, 0.163]
-      ],
-      knee,
-      8,
-      1.87,
-      4.42
-    );
-    b.shell(
-      [
-        [0.09, 0.081, 0.168],
-        [0.123, 0.082, 0.146]
-      ],
-      sole,
-      8,
-      -1.58,
-      1.58
-    );
-    b.shell(
-      [
-        [0.127, 0.083, 0.105, -0.008],
-        [0.167, 0.083, 0.095, -0.032]
-      ],
-      paint,
-      8,
-      -1.6,
-      1.6
-    );
-    if (!b.low) {
-      for (const side of [-1, 1]) {
-        b.pad([side * 0.074, 0.142, -0.012], [0.012, 0.016, 0.024], steel);
-        b.pad([side * 0.072, 0.083, 0.088], [0.013, 0.012, 0.02], amber);
-      }
-    }
+    return this.x;
   }
-}
-
-function shellJacket(b: Part, color: number): void {
-  const folds = tone(color, 0.62),
-    trim = tone(color, 1.23);
-  b.shell(
-    [
-      [-0.068, 0.18, 0.128],
-      [-0.038, 0.202, 0.147],
-      [0.015, 0.208, 0.156],
-      [0.065, 0.196, 0.15, 0.006],
-      [0.084, 0.205, 0.152],
-      [0.127, 0.184, 0.138, -0.004],
-      [0.207, 0.181, 0.143],
-      [0.316, 0.209, 0.157],
-      [0.388, 0.221, 0.156, 0.002],
-      [0.439, 0.205, 0.132],
-      [0.478, 0.144, 0.111],
-      [0.497, 0.075, 0.083]
-    ],
-    [folds, folds, color, color, trim, folds, color, color, color, color, folds, ink],
-    20
-  );
-  // Contrasting hem and a bonded shoulder yoke.
-  b.shell(
-    [
-      [-0.068, 0.182, 0.13],
-      [-0.052, 0.2, 0.146]
-    ],
-    ink,
-    18
-  );
-  b.shell(
-    [
-      [0.348, 0.224, 0.17],
-      [0.413, 0.235, 0.161],
-      [0.459, 0.195, 0.15],
-      [0.49, 0.114, 0.106]
-    ],
-    ink,
-    20
-  );
-  b.shell(
-    [
-      [0.335, 0.218, 0.166],
-      [0.348, 0.224, 0.17]
-    ],
-    pearl,
-    20
-  );
-  // Double-layer hood, gathered behind the neck.
-  b.shell(
-    [
-      [0.31, 0.057, 0.04, -0.134],
-      [0.362, 0.133, 0.081, -0.119],
-      [0.427, 0.169, 0.116, -0.102],
-      [0.492, 0.167, 0.141, -0.077],
-      [0.516, 0.133, 0.108, -0.071]
-    ],
-    [folds, folds, color, trim, folds],
-    16
-  );
-  b.shell(
-    [
-      [0.443, 0.139, 0.128],
-      [0.491, 0.152, 0.143],
-      [0.545, 0.124, 0.116]
-    ],
-    folds,
-    16
-  );
-  b.shell(
-    [
-      [0.505, 0.115, 0.118],
-      [0.57, 0.105, 0.098]
-    ],
-    ink,
-    14
-  );
-  // White mountain badge centred on the back panel.
-  for (const k of [-1, 1]) {
-    const mark = (y: number, width: number, paint: Paint) => {
-      const center: Vec = [0, y, -0.16],
-        tip: Vec = [k * width, y - width * 0.83, -0.147];
-      const base: Vec = [0, y - 0.031, -0.16],
-        end: Vec = [k * width, y - width * 0.83 - 0.03, -0.147];
-      if (k > 0) b.quad(center, tip, base, end, paint);
-      else b.quad(tip, center, end, base, paint);
-    };
-    mark(0.264, 0.079, pearl);
-    mark(0.214, 0.051, ink);
-  }
-  if (b.low) return;
-  b.shell(
-    [
-      [-0.056, 0.21, 0.156],
-      [0.115, 0.208, 0.156],
-      [0.21, 0.194, 0.15],
-      [0.35, 0.216, 0.164],
-      [0.46, 0.213, 0.151],
-      [0.539, 0.128, 0.129]
-    ],
-    ink,
-    2,
-    -0.035,
-    0.035
-  );
-  for (const k of [-1, 1]) {
-    const a = k * 0.83;
-    b.shell(
-      [
-        [-0.018, 0.217, 0.162],
-        [0.085, 0.215, 0.162],
-        [0.203, 0.192, 0.15]
-      ],
-      ink,
-      2,
-      a - 0.035,
-      a + 0.035
-    );
-    b.pad([k * 0.139, 0.191, 0.104], [0.009, 0.016, 0.008], pearl);
-  }
-  b.shell(
-    [
-      [0.272, 0.205, 0.154],
-      [0.286, 0.21, 0.154]
-    ],
-    ink,
-    6,
-    0.2,
-    0.78
-  );
-  b.pad([0.062, 0.286, 0.151], [0.009, 0.017, 0.007], amber);
-  b.shell(
-    [
-      [0.45, 0.176, 0.128, -0.11],
-      [0.462, 0.173, 0.133, -0.1]
-    ],
-    trim,
-    16,
-    1.4,
-    4.9
-  );
-}
-
-function helmet(b: Part, color: number): void {
-  // Hooded balaclava, helmet liner, shell, goggles and strap.
-  b.shell(
-    [
-      [-0.124, 0.073, 0.069, 0.039],
-      [-0.089, 0.104, 0.107, 0.029],
-      [-0.035, 0.127, 0.137],
-      [0.058, 0.128, 0.139]
-    ],
-    ink,
-    16
-  );
-  b.shell(
-    [
-      [-0.058, 0.099, 0.105, 0.054],
-      [-0.028, 0.125, 0.151, 0.011],
-      [0.058, 0.13, 0.155],
-      [0.118, 0.098, 0.118]
-    ],
-    sole,
-    16
-  );
-  b.shell(
-    [
-      [-0.027, 0.14, 0.157, -0.01],
-      [0.022, 0.151, 0.171, -0.009],
-      [0.085, 0.15, 0.176, -0.002],
-      [0.129, 0.132, 0.158],
-      [0.16, 0.098, 0.12],
-      [0.181, 0.05, 0.063],
-      [0.184, 0.019, 0.02]
-    ],
-    [steel, pearl, pearl, pearl, pearl, pearl, pearl],
-    20
-  );
-  b.shell(
-    [
-      [-0.029, 0.145, 0.163, -0.01],
-      [0.001, 0.153, 0.174, -0.008]
-    ],
-    knee,
-    18
-  );
-  b.shell(
-    [
-      [0.002, 0.155, 0.177, -0.006],
-      [0.047, 0.159, 0.181, -0.005]
-    ],
-    sole,
-    20
-  );
-  // Curved mirror, with a painted horizon carried in vertex colors.
-  b.shell(
-    [
-      [-0.044, 0.136, 0.189, 0.009],
-      [0.012, 0.15, 0.204, 0.008],
-      [0.07, 0.148, 0.196, 0.008]
-    ],
-    ink,
-    14,
-    -1.31,
-    1.31
-  );
-  b.shell(
-    [
-      [-0.034, 0.136, 0.198, 0.012],
-      [-0.01, 0.147, 0.208, 0.012],
-      [0.004, 0.151, 0.211, 0.013],
-      [0.017, 0.151, 0.213, 0.013],
-      [0.061, 0.15, 0.198, 0.013]
-    ],
-    [0x1974a4, 0x43d6e9, 0xc0f4fa, 0x1377bd, 0x103466],
-    14,
-    -1.23,
-    1.23
-  );
-  for (const k of [-1, 1]) {
-    b.pad([k * 0.121, -0.039, -0.026], [0.028, 0.062, 0.066], ink);
-    b.pad([k * 0.158, 0.024, 0.004], [0.009, 0.016, 0.041], color);
-    if (!b.low) {
-      b.pad([k * 0.066, 0.162, 0.031], [0.01, 0.007, 0.028], knee);
-      b.pad([k * 0.129, 0.09, -0.08], [0.006, 0.009, 0.02], sole);
-      b.pad([k * 0.054, 0.071, -0.165], [0.022, 0.007, 0.012], ink);
-    }
-  }
-  b.pad([0, 0.026, -0.189], [0.039, 0.016, 0.006], pearl);
-  b.pad([0, 0.026, -0.195], [0.023, 0.011, 0.003], color);
-}
-
-function arm(b: Part, upper: boolean, color: number): void {
-  const shadow = tone(color, 0.62);
-  if (upper) {
-    b.shell(
-      [
-        [-0.04, 0.047, 0.054],
-        [0.012, 0.079, 0.085],
-        [0.063, 0.087, 0.088],
-        [0.084, 0.08, 0.084],
-        [0.193, 0.095, 0.102],
-        [0.283, 0.098, 0.101],
-        [0.329, 0.077, 0.084],
-        [0.348, 0.046, 0.044]
-      ],
-      [shadow, color, color, shadow, color, color, color, color],
-      12
-    );
-    b.shell(
-      [
-        [0.165, 0.097, 0.104],
-        [0.186, 0.098, 0.105]
-      ],
-      pearl,
-      12
-    );
-    b.shell(
-      [
-        [0.19, 0.099, 0.106],
-        [0.25, 0.102, 0.109],
-        [0.297, 0.096, 0.102],
-        [0.339, 0.073, 0.077],
-        [0.352, 0.04, 0.042]
-      ],
-      ink,
-      12
-    );
-  } else {
-    b.shell(
-      [
-        [-0.01, 0.061, 0.059],
-        [0.048, 0.076, 0.075],
-        [0.065, 0.069, 0.069],
-        [0.091, 0.079, 0.081],
-        [0.162, 0.074, 0.077],
-        [0.209, 0.088, 0.082],
-        [0.225, 0.076, 0.079],
-        [0.259, 0.08, 0.086],
-        [0.297, 0.067, 0.069],
-        [0.312, 0.045, 0.054]
-      ],
-      [shadow, color, shadow, color, color, color, shadow, color, color, shadow],
-      12
-    );
-    b.shell(
-      [
-        [-0.018, 0.066, 0.063],
-        [0.014, 0.077, 0.072],
-        [0.031, 0.074, 0.071]
-      ],
-      ink,
-      12
-    );
-    // A mitten, with thumb and knuckle reinforcement.
-    b.shell(
-      [
-        [-0.164, 0.026, 0.025, 0.021],
-        [-0.147, 0.049, 0.035, 0.018],
-        [-0.097, 0.058, 0.043],
-        [-0.057, 0.053, 0.044],
-        [-0.009, 0.049, 0.044],
-        [0.012, 0.043, 0.041]
-      ],
-      sole,
-      10
-    );
-    b.pad([0.05, -0.073, 0.01], [0.023, 0.051, 0.025], knee);
-    b.pad([0, -0.081, -0.038], [0.042, 0.032, 0.012], knee);
-    if (!b.low) {
-      b.pad([0, -0.087, -0.051], [0.031, 0.006, 0.004], steel);
-      b.shell(
-        [
-          [0.016, 0.078, 0.077],
-          [0.025, 0.077, 0.076]
-        ],
-        amber,
-        12
-      );
-    }
-  }
-}
-
-function leg(b: Part, upper: boolean) {
-  if (upper) {
-    b.shell(
-      [
-        [-0.044, 0.069, 0.064],
-        [0.013, 0.11, 0.116],
-        [0.085, 0.118, 0.13],
-        [0.124, 0.114, 0.117],
-        [0.17, 0.123, 0.14],
-        [0.283, 0.129, 0.143],
-        [0.373, 0.125, 0.138],
-        [0.435, 0.083, 0.077]
-      ],
-      [ink, knee, pants, ink, pants, pants, pants, ink],
-      14
-    );
-    b.shell(
-      [
-        [-0.039, 0.086, 0.082],
-        [0.011, 0.116, 0.119],
-        [0.076, 0.119, 0.14]
-      ],
-      [ink, knee, pants],
-      8,
-      -1.4,
-      1.4
-    );
-    if (!b.low)
-      for (const k of [-1, 1]) {
-        b.pad([k * 0.114, 0.231, 0.009], [0.029, 0.09, 0.098], knee);
-        b.pad([k * 0.132, 0.285, 0.007], [0.015, 0.019, 0.101], ink);
-        b.pad([k * 0.144, 0.284, 0.046], [0.003, 0.009, 0.02], amber);
-      }
-  } else {
-    b.shell(
-      [
-        [0.005, 0.103, 0.094],
-        [0.043, 0.111, 0.109],
-        [0.063, 0.097, 0.096],
-        [0.102, 0.108, 0.11],
-        [0.162, 0.096, 0.108],
-        [0.23, 0.1, 0.108],
-        [0.286, 0.091, 0.097],
-        [0.347, 0.103, 0.114],
-        [0.394, 0.105, 0.112],
-        [0.452, 0.071, 0.07]
-      ],
-      [sole, knee, ink, pants, pants, pants, ink, pants, knee, ink],
-      14
-    );
-    b.shell(
-      [
-        [-0.002, 0.11, 0.101],
-        [0.028, 0.115, 0.113]
-      ],
-      sole,
-      12
-    );
+  settle(x = 0) {
+    this.x = x;
+    this.v = 0;
   }
 }
 
@@ -743,68 +153,131 @@ const reaches: Record<Grab, Reach> = {
 // downhill foot during a 180, keeping any grab on its original edge.
 const facing = (yaw: number, stance: number) => Math.PI / 2 + (yaw - Math.PI / 2) * stance;
 const up = new Vector3(0, 1, 0);
+const calm = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion:reduce)').matches;
+const names: Record<number, string> = {
+  [HIPS]: 'Bib', [CHEST]: 'Shell', [HEAD]: 'Helmet', [HOOD]: 'Hood', [HEM]: 'Hem',
+  [LIMBS + THIGH]: 'Thigh', [LIMBS + SHIN]: 'Shin', [LIMBS + FOOT]: 'Boot', [LIMBS + SHOULDER]: 'Yoke',
+  [LIMBS + SLEEVE]: 'Sleeve', [LIMBS + FOREARM]: 'Glove', [LIMBS + HAND]: 'Hand'
+};
+interface Limb {
+  side: number;
+  ankle: Vector3;
+  thigh: Bone;
+  shin: Bone;
+  yoke: Bone;
+  sleeve: Bone;
+  wrist: Bone;
+  hand: Bone;
+  /** Direction of the resting arm, and the inverse of its turn, on the chest. */
+  rest: Vector3;
+  unturn: Quaternion;
+  reachX: Lag;
+  reachY: Lag;
+}
+
 /** Articulated rider in board coordinates. The host owns all root transforms.
  * Legs are solved from fixed bindings and a moving pelvis. Arms use the same
- * two-link construction to reach the chosen edge or tip with the correct hand. */
+ * two-link construction to reach the chosen edge or tip with the correct hand.
+ * One skinned mesh follows the bones, so cloth stretches across every joint. */
 export class Boarder {
   readonly root = new Group();
-  private readonly torso: Mesh;
-  private readonly head: Mesh;
-  private readonly hips: Mesh;
-  private readonly limbs: { side: number; ankle: Vector3; thigh: Mesh; shin: Mesh; sleeve: Mesh; wrist: Mesh }[];
+  private readonly torso: Bone;
+  private readonly head: Bone;
+  private readonly hips: Bone;
+  private readonly hood: Bone;
+  private readonly hem: Bone;
+  private readonly limbs: Limb[];
   private readonly a = new Vector3();
   private readonly b = new Vector3();
   private readonly joint = new Vector3();
   private readonly direction = new Vector3();
   private readonly bend = new Vector3();
   private readonly axis = new Vector3();
+  private readonly hinge = new Vector3();
+  private readonly y = new Vector3();
+  private readonly z = new Vector3();
+  private readonly basis = new Matrix4();
   private readonly q = new Quaternion();
+  private readonly swingOnly = new Quaternion();
   private readonly angle = new Euler();
 
+  // Motion that arrives late. It only ever reads the host's transform.
+  private readonly uniforms = { caked: { value: 0 }, flutter: { value: 0 } };
+  private clock = NaN;
+  private readonly place = new Vector3();
+  private readonly velocity = new Vector3();
+  private readonly force = new Vector3();
+  private readonly turn = new Lag(150, 22, 1.2);
+  private readonly slideX = new Lag(140, 13, 0.075);
+  private readonly squash = new Lag(210, 17, 0.07);
+  private readonly slideZ = new Lag(120, 15, 0.05);
+  private readonly nod = new Lag(150, 11, 0.3);
+  private readonly tilt = new Lag(130, 10, 0.34);
+  private readonly drape = new Lag(95, 7, 0.55);
+  private readonly drift = new Lag(80, 6.5, 0.5);
+
   constructor(jacket = 0xfa5518, board = 0x20cbdb, low = false) {
-    const fabric = new MeshStandardMaterial({ vertexColors: true, roughness: 0.84 });
-    const hard = new MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.07 });
-    const build = (name: string, draw: (b: Part) => void, mat = fabric) => {
-      const batch = new Part(low);
-      draw(batch);
-      const mesh = batch.mesh(mat);
-      mesh.name = name;
-      this.root.add(mesh);
-      return mesh;
-    };
-    build('Snowboard', (b) => deck(b, board), hard);
-    this.head = build('Helmet', (b) => helmet(b, jacket), hard);
-    this.torso = build('Shell', (b) => shellJacket(b, jacket));
-    this.hips = build('Bib', (b) => {
-      b.shell(
-        [
-          [-0.105, 0.11, 0.09],
-          [-0.055, 0.167, 0.127],
-          [0.024, 0.168, 0.123],
-          [0.109, 0.144, 0.107]
-        ],
-        pants
-      );
+    const kit: Kit = { ...hero, ...(low ? rivals[jacket] : undefined), jacket };
+    const bones = bindPose().map((bind, i) => {
+      const bone = new Bone();
+      bone.name = names[i < LIMBS ? i : LIMBS + ((i - LIMBS) % PER_SIDE)];
+      bind.decompose(bone.position, bone.quaternion, bone.scale);
+      this.root.add(bone);
+      return bone;
     });
-    this.limbs = [-1, 1].map((side) => ({
-      side,
-      ankle: new Vector3(-0.044, 0.138, -side * 0.286),
-      thigh: build('Thigh', (b) => leg(b, true)),
-      shin: build('Shin', (b) => leg(b, false)),
-      sleeve: build('Sleeve', (b) => arm(b, true, jacket)),
-      wrist: build('Glove', (b) => arm(b, false, jacket))
-    }));
+    const skeleton = new LocalSkeleton(bones, bindPose().map((bind) => bind.invert()));
+    const body = new SkinnedMesh(riderGeometry(kit, low), riderMaterial(this.uniforms, new Color(kit.coating).multiplyScalar(1.4)));
+    body.name = 'Rider';
+    body.bindMode = DetachedBindMode;
+    body.bind(skeleton, new Matrix4());
+    // Covers every pose. Measuring the skinned vertices would cost far more.
+    body.boundingSphere = new Sphere(new Vector3(0, 0.8, 0), 1.7);
+    const deck = new Mesh(deckGeometry(low), boardMaterial(new Color(board), new Color(low ? jacket : kit.accent)));
+    deck.name = 'Snowboard';
+    for (const mesh of [body, deck]) {
+      mesh.castShadow = mesh.receiveShadow = true;
+      this.root.add(mesh);
+    }
+    [this.hips, this.torso, this.head, this.hood, this.hem] = bones;
+    this.limbs = [-1, 1].map((side, i) => {
+      const at = (part: number) => bones[LIMBS + i * PER_SIDE + part];
+      const ankle = new Vector3(-0.044, 0.138, -side * 0.286);
+      const foot = at(FOOT);
+      // Duck stance, with an outward turn of each foot.
+      foot.position.copy(ankle);
+      foot.quaternion.setFromAxisAngle(up, Math.PI / 2 + 0.235 * side);
+      return {
+        side,
+        ankle,
+        thigh: at(THIGH),
+        shin: at(SHIN),
+        yoke: at(SHOULDER),
+        sleeve: at(SLEEVE),
+        wrist: at(FOREARM),
+        hand: at(HAND),
+        rest: new Vector3(side * Math.sin(ARM_SPLAY), -Math.cos(ARM_SPLAY), 0),
+        unturn: new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), -side * ARM_SPLAY),
+        reachX: new Lag(side > 0 ? 95 : 78, 9, 0.12),
+        reachY: new Lag(side > 0 ? 88 : 104, 8, 0.12)
+      };
+    });
     this.pose({ time: 0, edge: 0, tuck: 0, air: 0, grab: 0, load: 0, speed: 0, wipe: 0 });
+    this.clock = NaN;
   }
 
-  private link(mesh: Mesh, start: Vector3, end: Vector3, length: number): void {
-    this.axis.subVectors(end, start);
-    mesh.position.copy(start);
-    mesh.scale.y = this.axis.length() / length;
-    mesh.quaternion.setFromUnitVectors(up, this.axis.normalize());
+  /** Stand a bone on `start`, pointing at `end`, turned about the hinge. */
+  private link(bone: Bone, start: Vector3, end: Vector3, length: number): void {
+    this.y.subVectors(end, start);
+    bone.position.copy(start);
+    bone.scale.y = this.y.length() / length;
+    this.y.normalize();
+    this.z.crossVectors(this.hinge, this.y).normalize();
+    this.axis.crossVectors(this.y, this.z);
+    bone.quaternion.setFromRotationMatrix(this.basis.makeBasis(this.axis, this.y, this.z));
   }
 
-  private solve(upper: Mesh, lower: Mesh, length: number, glove = 0) {
+  /** `fold` is 1 for a knee, which bends forward, and -1 for an elbow. */
+  private solve(upper: Bone, lower: Bone, length: number, fold: number, glove = 0) {
     // A grab constrains the palm instead of the wrist. Solve two rigid
     // segments of different lengths and place the wrist back up the arm.
     const d = this.direction.subVectors(this.b, this.a).normalize();
@@ -812,11 +285,68 @@ export class Boarder {
     const elbow = span * 0.5 - (glove * (2 * length + glove)) / (2 * Math.max(span, 0.001));
     const radius = Math.sqrt(Math.max(0, length * length - elbow * elbow));
     this.bend.addScaledVector(d, -d.dot(this.bend)).normalize();
+    this.hinge.crossVectors(this.bend, d).multiplyScalar(fold);
     this.joint.copy(this.a).addScaledVector(d, elbow).addScaledVector(this.bend, radius);
     this.b.copy(this.a).addScaledVector(d, span);
     if (glove) this.b.lerp(this.joint, glove / (length + glove));
     this.link(upper, this.joint, this.a, length);
     this.link(lower, this.b, this.joint, length);
+  }
+
+  /** Spread the turn of the upper arm between the shoulder and the sleeve. */
+  private shrug({ yoke, sleeve, rest, unturn }: Limb) {
+    const chest = this.torso.quaternion;
+    yoke.position.copy(this.a);
+    this.y.subVectors(this.joint, this.a).normalize().applyQuaternion(this.q.copy(chest).invert());
+    this.swingOnly.setFromUnitVectors(rest, this.y).premultiply(chest);
+    yoke.quaternion.copy(sleeve.quaternion).multiply(unturn).slerp(this.swingOnly, 0.5);
+  }
+
+  /** The body is heavier than the board: it keeps going when the board is
+   * kicked, dropped or stopped, and catches up a moment later. */
+  private follow(p: BoarderPose, edge: number, free: number) {
+    let dt = p.time - this.clock;
+    this.clock = p.time;
+    const { place, velocity, force, root } = this;
+    const { reachX: ax, reachY: ay } = this.limbs[0],
+      { reachX: bx, reachY: by } = this.limbs[1];
+    if (!(dt >= 0 && dt < 0.12) || place.distanceToSquared(root.position) > 9) {
+      dt = 0;
+      velocity.set(0, 0, 0);
+      force.set(0, 0, 0);
+      this.uniforms.caked.value = 0;
+      for (const lag of [this.slideX, this.squash, this.slideZ, this.nod, this.tilt, this.drape, this.drift, ax, ay, bx, by])
+        lag.settle();
+      this.turn.settle(edge);
+    }
+    if (dt > 0) {
+      // Smooth the velocity first, or uneven frames would read as jolts.
+      this.axis.subVectors(root.position, place).divideScalar(dt);
+      if (velocity.lengthSq() === 0) velocity.copy(this.axis);
+      force.copy(velocity);
+      velocity.lerp(this.axis, 1 - Math.exp(-dt * 24));
+      force.subVectors(velocity, force).divideScalar(dt).clampLength(0, 45).multiplyScalar(-free);
+      force.applyQuaternion(this.q.copy(root.quaternion).invert());
+    }
+    place.copy(root.position);
+    const { x, y, z } = force;
+    this.turn.step(edge, dt);
+    this.slideX.step(x * 0.0016, dt);
+    this.squash.step(y * 0.0017, dt);
+    this.slideZ.step(z * 0.0012, dt);
+    this.nod.step(y * -0.0065, dt);
+    this.tilt.step(x * 0.006, dt);
+    this.drape.step(y * -0.014 + z * 0.006, dt);
+    this.drift.step(x * 0.016 + (edge - this.turn.x) * 0.5, dt);
+    ax.step(x * 0.0034, dt);
+    bx.step(x * 0.0029, dt);
+    ay.step(y * 0.0036, dt);
+    by.step(y * 0.0042, dt);
+    // A fall packs snow into the cloth. It blows and melts off again.
+    const { caked, flutter } = this.uniforms;
+    const landed = p.knockdown ? 0.6 * smooth(0.24, 0.4, p.progress ?? 0) : 0;
+    caked.value = Math.max(landed, caked.value * Math.exp(-dt * 0.22));
+    flutter.value = calm ? 0 : 0.0045 * smooth(6, 27, p.speed);
   }
 
   private target([x, y, z]: Vec, stance: number) {
@@ -888,8 +418,19 @@ export class Boarder {
         recover
       )
     );
-    const vibration = (Math.sin(time * 9) + Math.sin(time * 13.5) * 0.38) * 0.011 * cruise * (1 - air);
-    const flex = Math.sin(time * 2.8) * 0.012 + vibration;
+    const loose = (1 - down) * (1 - grab) * (1 - air * 0.6) * (1 - flip) * (calm ? 0.3 : 1);
+    this.follow(p, edge, loose);
+    // The shoulders open a turn before the board, and close it after.
+    const lead = (edge - this.turn.x) * (1 - down) * (1 - grab);
+    const rest = 1 - smooth(0.5, 6, p.speed);
+    const breath = Math.sin(time * 1.75) * rest;
+    const chatter = cruise * cruise * (1 - air) * (1 - down) * (calm ? 0.25 : 1);
+    const buzz = (Math.sin(time * 27) * 0.6 + Math.sin(time * 41 + 1.3) * 0.4) * chatter;
+    const flex =
+      Math.sin(time * 2.8) * 0.009 * (1 - rest) + breath * 0.004 + Math.sin(time * 7.3) * 0.007 * chatter + buzz * 0.0045;
+    // Snow stops a falling rider dead, so the body bounces off it once.
+    const rebound = p.knockdown ? Math.sin(Math.PI * smooth(SLAM_PROGRESS, SLAM_PROGRESS + 0.17, progress)) : 0;
+    const whip = p.knockdown ? smooth(0.12, SLAM_PROGRESS, progress) * (1 - smooth(SLAM_PROGRESS, 0.52, progress)) : 0;
     const hip = this.hips.position.set(
       -0.092 + edge * 0.15 - absorb * 0.064 - wipe * 0.103 + 0.19 * check + recoil * 0.043 + skid * 0.14,
       0.87 - absorb * 0.305 + flex - wipe * 0.12 - thrust * 0.021 - flip * 0.081 + brace * 0.064 - recover * 0.112,
@@ -902,11 +443,13 @@ export class Boarder {
       hip.lerp(this.axis.set(x, seat + recover * 0.06, -0.11 * braceSide), down);
     }
     if (grab) hip.lerp(this.target(reach.hip, departure), grab);
-    this.hips.rotation.set(0, facing(1.76, stance), -0.066 * edge * stance, 'YXZ');
+    hip.x += this.slideX.x - lead * 0.03;
+    hip.y += this.squash.x + rebound * 0.045;
+    hip.z += this.slideZ.x + Math.sin(time * 0.62) * 0.016 * rest;
     this.torso.position.copy(hip);
-    const yaw = 2.11 + tuck * 0.26 - edge * 0.069 + thrust * 0.63 - grind * 0.47 + tip * 0.23;
+    const yaw = 2.11 + tuck * 0.26 - edge * 0.069 + thrust * 0.63 - grind * 0.47 + tip * 0.23 - lead * 0.42 + kick * plant * 0.34 * (1 - down);
     this.torso.rotation.set(
-      0.265 + 0.34 * absorb + 0.16 * wipe + flex + flip * 0.44 - 0.17 * grind,
+      0.265 + 0.34 * absorb + 0.16 * wipe + flex - breath * 0.018 + flip * 0.44 - 0.17 * grind + this.nod.x * 0.5,
       facing(yaw, stance),
       stance * (-0.135 - tuck * 0.21 + 0.12 * grind + press * 0.29),
       'YXZ'
@@ -914,7 +457,7 @@ export class Boarder {
     const chest = this.torso.quaternion;
     // The board is already banked in a carve. Unload some of the lean
     // as the shoulder rotates to keep the rider over the bindings.
-    const lean = edge * (0.26 - 0.18 * thrust) + 0.66 * check + 0.29 * recoil + 0.58 * skid;
+    const lean = edge * (0.26 - 0.18 * thrust) + 0.66 * check + 0.29 * recoil + 0.58 * skid + lead * 0.1 + this.tilt.x * 0.6;
     chest.premultiply(this.q.setFromAxisAngle(this.axis.set(0, 0, 1), -lean));
     if (drag) chest.slerp(this.attitude(stance, edge * (edge > 0 ? 0.83 : 0.61), 1.88, -0.24), drag);
     if (fold) {
@@ -922,43 +465,64 @@ export class Boarder {
       chest.slerp(this.attitude(stance, toes ? 0.94 : -0.37, twist, toes ? 0.02 : -0.23), fold);
     }
     if (grab) chest.slerp(this.attitude(departure, ...reach.chest), grab);
-    this.head.position.set(0, 0.61, 0.025).applyQuaternion(chest).add(hip);
+    // The pelvis follows the spine, so the waist bends over its length.
+    this.hips.rotation.set(0, facing(1.76, stance), -0.066 * edge * stance, 'YXZ');
+    this.hips.quaternion.slerp(chest, 0.4);
+    this.torso.scale.set(1 + 0.008 * breath, 1, 1 + 0.022 * breath);
+    this.head.position.set(0, HEAD_Y, HEAD_Z).applyQuaternion(chest).add(hip);
     this.head.rotation.set(
-      0.092 + tuck * 0.21 + wipe * 0.4 + flip * 0.72 + 0.14 * preload - 0.08 * impact,
-      facing(2.81 - 0.43 * edge + 0.04 * Math.sin(time * 1.8) - 0.62 * check - 1.18 * grind, stance),
-      stance * (edge * 0.18 - 0.17 * check - 0.11 * recoil - 0.17 * skid),
+      0.092 + tuck * 0.21 + wipe * 0.4 + flip * 0.72 + 0.14 * preload - 0.08 * impact + this.nod.x + buzz * 0.012,
+      facing(2.81 - 0.43 * edge + 0.04 * Math.sin(time * 1.8) - 0.62 * check - 1.18 * grind - 0.5 * lead, stance),
+      stance * (edge * 0.18 - 0.17 * check - 0.11 * recoil - 0.17 * skid - 0.12 * lead + this.tilt.x),
       'YXZ'
     );
     if (fold) this.head.quaternion.slerp(this.attitude(stance, toes ? 0.43 : 0.12, 2.57, -0.13), fold);
     if (grab) this.head.quaternion.slerp(this.attitude(departure, ...reach.gaze), grab);
 
-    for (const { side, ankle, thigh, shin, sleeve, wrist } of this.limbs) {
+    if (whip) this.head.quaternion.multiply(this.q.setFromAxisAngle(this.axis.set(0.8, 0, 0.6 * braceSide), 0.42 * whip));
+
+    // The hood and hem hang from the body and arrive after it.
+    const gust = calm ? 0 : Math.sin(time * 11) * 0.05 * cruise + Math.sin(time * 17.3) * 0.03 * cruise;
+    this.hood.position.set(0, 0.46, -0.07).applyQuaternion(chest).add(hip);
+    this.hood.quaternion
+      .copy(chest)
+      .multiply(this.q.setFromEuler(this.angle.set(this.drape.x + gust + 0.1 * cruise, 0, this.drift.x * 0.5, 'YXZ')));
+    this.hem.position.copy(hip);
+    this.hem.quaternion
+      .copy(this.hips.quaternion)
+      .multiply(
+        this.q.setFromEuler(this.angle.set(this.drape.x * 0.3 + gust * 0.6 - 0.05 * absorb, 0, -this.drift.x * 0.35, 'YXZ'))
+      );
+
+    for (const limb of this.limbs) {
+      const { side, ankle, thigh, shin, sleeve, wrist, hand } = limb;
       this.a
-        .set(side * 0.105, -0.01, 0)
+        .set(side * HIP_X, HIP_Y, 0)
         .applyQuaternion(this.hips.quaternion)
         .add(hip);
       this.b.copy(ankle);
       this.bend.set(1, 0.09 + 0.25 * grab, -side * (0.37 + 0.28 * absorb + 0.11 * grab) - 0.155 * stance * (1 - grab));
       if (down) this.bend.lerp(this.axis.set(1, toes ? -0.132 : 1.3, -side * 0.78), down);
-      this.solve(thigh, shin, 0.422);
+      this.bend.z += buzz * 0.05 * side;
+      this.solve(thigh, shin, LEG, 1);
 
-      const lead = side * departure > 0;
+      const front = side * departure > 0;
       const forward = (1 + side * stance) * 0.5;
       this.a
-        .set(side * 0.196, 0.39, 0.003)
+        .set(side * SHOULDER_X, SHOULDER_Y + 0.007 * breath, 0.003)
         .applyQuaternion(chest)
         .add(hip);
       // The arms trail at speed, flare for take-off and touch-down, then
       // pull close to the knees to reduce the moment of inertia in a flip.
       const spread = Math.abs(edge) * 0.196 + air * 0.135 + 0.13 * Math.max(load, brace);
       this.b.set(
-        0.13 + edge * 0.14 + Math.sin(time * 3.1 + side) * 0.04 - forward * 0.37,
-        -0.466 + spread * 0.91 + flex,
-        -side * (0.293 + spread) + stance * (tuck * 0.305 + preload * 0.22)
+        0.19 + edge * 0.08 + Math.sin(time * 3.1 + side) * 0.04 - forward * 0.37,
+        -0.405 + spread * 0.8 + flex,
+        -side * (0.205 + spread * 1.15) + stance * (tuck * 0.305 + preload * 0.22)
       );
       this.b.x -= edge * (edge < 0 ? 0.43 - 0.75 * forward : 0.26 * forward);
       if (edge < 0) this.b.y -= edge * 0.1 * forward;
-      this.bend.set(-1, -0.17, -side * 0.62);
+      this.bend.set(-0.85, -0.17 - 0.68 * (1 - air), -side * 0.5);
       if (grind) this.b.lerp(this.axis.set(0.05, -0.075 - edge * side * stance * 0.32, -side * 0.568), grind);
       if (press) this.b.lerp(this.axis.set(-side * stance * 0.19, -0.09 - side * stance * 0.27, -side * 0.49), press);
       if (bracing) this.b.lerp(this.axis.set(0.23, -0.25, -side * 0.34), bracing);
@@ -969,7 +533,7 @@ export class Boarder {
           this.bend.lerp(this.axis.set(0.7 * sideSign, 0.28, -side * 0.79), thrust);
         } else this.b.lerp(this.axis.set(-sideSign * 0.32, -0.21, -side * 0.37), thrust);
       }
-      if (impact) this.b.lerp(this.axis.set(-0.24 * recoil, -0.095, -side * 0.47), impact);
+      if (impact) this.b.lerp(this.axis.set(-0.24 * recoil, -0.095 + 0.3 * recoil * side * stance, -side * 0.47), impact);
       if (tip) {
         // Reach to the loaded edge. The free arm stays out for balance.
         const inside = side === braceSide;
@@ -979,8 +543,12 @@ export class Boarder {
         );
       }
       if (flip) this.b.lerp(this.axis.set(-0.02, -0.367, -side * 0.14), flip);
-      const holding = lead === reach.lead ? grab : 0;
+      const holding = front === reach.lead ? grab : 0;
       if (grab && !holding) this.b.lerp(this.target(reach.free, departure), grab * (1 - flip * 0.8));
+      // Each hand balances on its own, and is thrown by what hits the board.
+      const poise = 1 - Math.max(grab, flip, down);
+      this.b.x += limb.reachX.x + Math.sin(time * 2.3 + side * 1.9) * 0.022 * poise;
+      this.b.y += limb.reachY.x + (Math.sin(time * 1.7 - side) * 0.018 + lead * side * stance * 0.12) * poise + rebound * 0.1;
       this.b.add(this.a);
       const support = side === braceSide ? reachOut : 0;
       if (support) {
@@ -1007,8 +575,15 @@ export class Boarder {
           this.bend.z -= (3 - 1.3 * stance * departure) * arc * departure;
         }
       }
-      if (wipe) this.b.lerp(this.axis.set(lead ? -0.45 : 0.48, lead ? 0.29 : 0.4, -side * 0.48), wipe);
-      this.solve(sleeve, wrist, 0.303, (holding + tracing + support) * 0.124);
+      if (wipe) this.b.lerp(this.axis.set(front ? -0.45 : 0.48, front ? 0.29 : 0.4, -side * 0.48), wipe);
+      const fixed = holding + tracing + support;
+      this.solve(sleeve, wrist, ARM, -1, fixed * 0.124);
+      this.shrug(limb);
+      hand.position.copy(wrist.position);
+      const relax = Math.max(0, 1 - fixed);
+      hand.quaternion
+        .copy(wrist.quaternion)
+        .multiply(this.q.setFromAxisAngle(this.axis.set(0.5, 0, side), relax * (0.16 + 0.05 * Math.sin(time * 2.1 + side)) + limb.reachY.x * 1.5));
     }
   }
 }
