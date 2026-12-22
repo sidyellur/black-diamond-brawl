@@ -4,11 +4,12 @@ import * as T from 'three';
 // and decal is lit by this sun and this sky, so nothing looks pasted in.
 // Colours are linear unless they are hex, which three converts from sRGB.
 
-/** From the rider towards the sun, matching the glow in the panorama. */
-export const SUN_OFFSET = new T.Vector3(-28, 34, -25);
+/** From the rider towards the sun. The disc in the sky sits lower on the
+ * same side. This one stands high enough to light the riders' backs. */
+export const SUN_OFFSET = new T.Vector3(-27.5, 27.4, -32.5);
 export const SUN_DIRECTION = SUN_OFFSET.clone().normalize();
 export const SUN_COLOR = new T.Color(0xffedd0);
-export const SUN_INTENSITY = 3.1;
+export const SUN_INTENSITY = 3.45;
 export const SKY_COLOR = new T.Color(0xb9d4ff);
 /** Light bounced back up from sunlit snow. */
 export const BOUNCE_COLOR = new T.Color(0xa9bfdc);
@@ -19,6 +20,23 @@ export const FOG_COLOR = new T.Color(0xcddeec);
 export const FOG_NEAR = 62;
 export const FOG_FAR = 226;
 export const EXPOSURE = 0.92;
+
+/** The visible sun in the panorama, at 31 degrees west and 5.2 degrees up. */
+export const SUN_DISC = new T.Vector3(-0.5129, 0.0906, -0.8536).normalize();
+
+/** The scene radiance that the film curve turns into this display colour.
+ * Haze and sky are chosen by eye but have to mix with lit surfaces. */
+export function sceneLinear(display: T.ColorRepresentation): T.Color {
+  const c = new T.Color(display);
+  const film = new T.Matrix3().set(0.643038, 0.311187, 0.045775, 0.059269, 0.931436, 0.009295, 0.005962, 0.063929, 0.930118);
+  const scene = new T.Matrix3().set(1.764741, -0.675778, -0.088963, -0.147028, 1.160252, -0.013224, -0.036337, -0.162436, 1.198773);
+  c.applyMatrix3(film);
+  const curve = (y: number) => {
+    const a = 1 - 0.983729 * y, b = 0.0245786 - 0.432951 * y, k = 0.000090537 + 0.238081 * y;
+    return (Math.sqrt(b * b + 4 * a * k) - b) / (2 * a);
+  };
+  return c.setRGB(curve(c.r), curve(c.g), curve(c.b)).applyMatrix3(scene).multiplyScalar(0.6 / EXPOSURE);
+}
 
 /** Uniforms for hand-written shaders. Share these objects, don't clone them. */
 export const lightUniforms = {

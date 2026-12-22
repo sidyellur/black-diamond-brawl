@@ -12,15 +12,20 @@ import { Tracks } from './Tracks';
 import { RenderScale } from './RenderScale';
 import { CameraRig } from './CameraRig';
 import { pickTier, type Tier } from './Quality';
+import { blow, SHADOW_DEPTH } from './Atmosphere';
+import { PostFx } from './PostFx';
 import {
   AMBIENT_INTENSITY, BOUNCE_COLOR, EXPOSURE, FOG_COLOR, FOG_FAR, FOG_NEAR, lightUniforms,
-  SKY_COLOR, skyEnvironment, SUN_COLOR, SUN_INTENSITY, SUN_OFFSET
+  SKY_COLOR, skyEnvironment, SUN_COLOR, SUN_DIRECTION, SUN_INTENSITY
 } from './Light';
 import { center, height, LENGTH, lips, smooth } from './course';
 import type { SummitRun, Racer } from './run';
 import { getCareer } from '../progression/career';
 import { cosmetic } from '../progression/cosmetics';
 
+// Half extents of the shadow map across and along the sun's azimuth. The low
+// sun stretches the second one to about twice this length on the snow.
+const SHADOW_WIDE = 30, SHADOW_LONG = 22;
 const palette = [0xf65417, 0x008476, 0x6535cf, 0x1684eb, 0xffac13];
 
 export class View {
@@ -48,6 +53,9 @@ export class View {
   private readonly rig = new CameraRig(this.reduced);
   private readonly scale = new RenderScale();
   private readonly pivot = new T.Vector3();
+  private readonly shadowAxes = new T.Matrix4().lookAt(SUN_DIRECTION, new T.Vector3(), new T.Vector3(0, 1, 0));
+  private readonly shadowSpace = this.shadowAxes.clone().transpose();
+  private post: PostFx | null;
 
   constructor(canvas: HTMLCanvasElement, run: SummitRun) {
     const gl = canvas.getContext('webgl2', { alpha: false, antialias: true, powerPreference: 'high-performance' });
@@ -56,9 +64,18 @@ export class View {
     this.soft = !!ext && /swiftshader|llvmpipe|software/i.test(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL));
     this.tier = pickTier(this.soft);
     this.renderer = new T.WebGLRenderer({ canvas, context: gl, antialias: true });
-    this.renderer.toneMapping = T.ACESFilmicToneMapping;
+    // A camera frame is several passes. Count them together.
+    this.renderer.info.autoReset = false;
+    // Atmosphere.ts supplies the curve: ACES with a light film grade.
+    this.renderer.toneMapping = T.CustomToneMapping;
     this.renderer.toneMappingExposure = EXPOSURE;
     this.scene.environment = skyEnvironment(this.renderer);
+    // Rendered textures don't survive a lost context. Three's own listener
+    // runs first and has rebuilt its state by now.
+    canvas.addEventListener('webglcontextrestored', () => {
+      this.scene.environment = skyEnvironment(this.renderer);
+    });
+    this.post = PostFx.create(this.renderer, this.tier, this.reduced);
     this.scene.environmentIntensity = 0.55;
     this.scene.background = FOG_COLOR.clone();
     this.scene.fog = new T.Fog(FOG_COLOR, FOG_NEAR, FOG_FAR);
@@ -75,10 +92,13 @@ export class View {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = this.tier === 'low' ? T.PCFSoftShadowMap : T.PCFShadowMap;
     this.light.castShadow = true;
-    this.light.shadow.mapSize.setScalar({ low: 768, medium: 1536, high: 2048 }[this.tier]);
+    const texels = { low: 768, medium: 1536, high: 2048 }[this.tier];
+    this.light.shadow.mapSize.set(texels, Math.round((texels * SHADOW_LONG) / SHADOW_WIDE));
     this.light.shadow.normalBias = 0.035;
-    this.light.shadow.bias = -0.00032;
-    Object.assign(this.light.shadow.camera, { left: -24, right: 24, bottom: -24, top: 24, near: 1, far: 107 });
+    this.light.shadow.bias = -0.00025;
+    Object.assign(this.light.shadow.camera, {
+      left: -SHADOW_WIDE, right: SHADOW_WIDE, bottom: -SHADOW_LONG, top: SHADOW_LONG, near: 1, far: 1 + SHADOW_DEPTH
+    });
     this.light.shadow.camera.updateProjectionMatrix();
     const gear = getCareer().equipped;
     if (gear.jacket !== 'classic-jacket') palette[0] = cosmetic(gear.jacket)?.color ?? palette[0];
@@ -102,9 +122,34 @@ export class View {
     );
     // setPixelRatio followed by setSize allocates the drawing buffer twice.
     this.renderer.setDrawingBufferSize(w, h, ratio * this.scale.value);
+    const { width, height } = this.renderer.domElement;
+    this.post?.resize(width, height);
   }
   pace(frameTime: number) {
     if (this.scale.sample(frameTime)) this.resize();
+    if (this.post && (this.scale.exhausted || this.post.strength < 1)) this.retireLens(this.post, frameTime);
+  }
+
+  // Direct rendering needs its own variant of every shader. Compile them in
+  // the background while the lens effects fade, then stay with it: going
+  // back and forth on a borderline device would look worse than either.
+  private retireLens(post: PostFx, frameTime: number) {
+    if (post.strength === 1) void this.renderer.compileAsync(this.scene, this.camera);
+    post.strength = Math.max(0, post.strength - frameTime / 2.5);
+    if (post.strength) return;
+    post.dispose();
+    this.post = null;
+  }
+
+  // Shift the shadow map by whole texels, so the edges stay put on the snow.
+  private aimSun(x: number, y: number, z: number) {
+    const { target, position, shadow } = this.light;
+    const u = (2 * SHADOW_WIDE) / shadow.mapSize.x, v = (2 * SHADOW_LONG) / shadow.mapSize.y;
+    target.position.set(x, y, z).applyMatrix4(this.shadowSpace);
+    target.position.x = Math.round(target.position.x / u) * u;
+    target.position.y = Math.round(target.position.y / v) * v;
+    target.position.applyMatrix4(this.shadowAxes);
+    position.copy(target.position).addScaledVector(SUN_DIRECTION, SHADOW_DEPTH / 2);
   }
   reset() {
     this.rig.reset();
@@ -130,6 +175,7 @@ export class View {
     const soil = height(p.x, d);
     const orbiting = replay !== undefined;
     lightUniforms.windTime.value = wind;
+    blow(this.reduced ? 0 : wind);
     this.snow.update(d, run.passed, orbiting || d >= LENGTH);
     this.rails.update(p, dt, this.reduced);
     this.landmarks.update(d, wind, this.reduced);
@@ -235,12 +281,13 @@ export class View {
         tail: !!r.spinDir
       });
     }
-    this.light.target.position.set(p.x, soil - 2.5, -d - 8);
-    this.light.position.copy(this.light.target.position).add(SUN_OFFSET);
+    this.aimSun(p.x, soil - 4, -d - 11);
     this.rig.update(cam, run, dt, wind, soil, intro, finish, replay);
     this.forest.update(d, p.x, orbiting, cam, this.light);
     this.horizon.update(cam);
     this.tracks.tick(run.racers, dt, this.renderer.domElement.height, this.reduced, visibleMask);
-    this.renderer.render(this.scene, cam);
+    this.renderer.info.reset();
+    if (this.post) this.post.render(this.renderer, this.scene, cam, run.time && !finish ? p.speed : 0);
+    else this.renderer.render(this.scene, cam);
   }
 }
