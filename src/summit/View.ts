@@ -37,7 +37,7 @@ export class View {
   readonly hero: T.Group;
   private readonly light = new T.DirectionalLight(SUN_COLOR, SUN_INTENSITY);
   private readonly horizon = new Horizon();
-  private readonly snow = new Snow();
+  private readonly snow: Snow;
   private readonly tracks = new Tracks();
   private readonly rails = new Rails();
   private readonly landmarks = new Landmarks();
@@ -83,6 +83,7 @@ export class View {
     this.scene.environmentIntensity = 0.55;
     this.scene.background = FOG_COLOR.clone();
     this.scene.fog = new T.Fog(FOG_COLOR, FOG_NEAR, FOG_FAR);
+    this.snow = new Snow(this.tier);
     this.forest = new Forest(height, center, run.hazards, LENGTH, this.tier);
     this.scene.add(
       this.horizon.root,

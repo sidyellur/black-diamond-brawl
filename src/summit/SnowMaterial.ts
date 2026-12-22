@@ -168,7 +168,7 @@ function dress(
     if (vertex.normal) v = v.replace('#include <beginnormal_vertex>', vertex.normal);
     shader.vertexShader = swap(v, 'begin_vertex', vertex.main);
     let f = swap(shader.fragmentShader, 'common', `
-      #define SUN_GAIN vec3(1.46, 1.44, 1.4)
+      #define SUN_GAIN vec3(1.3, 1.28, 1.25)
       #define SKY_GAIN 1.12
       uniform vec3 snowShadow;
       ${SLOPE}
