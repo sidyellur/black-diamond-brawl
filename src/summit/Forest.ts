@@ -1,7 +1,10 @@
 import * as T from 'three';
 import { activeTrail } from './course';
 import { inClearing } from './Landmarks';
-import { forestAtlas, granite, randomSource, spruce, treeCards } from './ForestArt';
+import { CARD_ANGLE, CARD_ASPECT, CARD_VIEWS, granite, SPECIES, spruce, treeCards } from './ForestArt';
+import { BLEND, forestUniforms, rockMaterial, treeMaterial, treeShadowMaterial } from './ForestMaterials';
+import { ATLAS_COLUMNS, ATLAS_ROWS, graniteTexture, mipChain, paintForest, randomSource, sheetTexture } from './ForestTextures';
+import type { Tier } from './Quality';
 
 type Hazard = { x: number; d: number; r: number; kind: 'rock' | 'tree' };
 type Item = {
@@ -9,8 +12,8 @@ type Item = {
   changeAt: number;
   detail: ForestBatch;
   matrix: T.Matrix4;
-  far?: T.InstancedMesh;
   card?: T.Matrix4;
+  cell: number;
   width: number;
   contact?: T.Matrix4;
 };
@@ -22,14 +25,29 @@ class ForestBatch extends T.InstancedMesh {
   private fullCount = 0;
   private readonly matrices: T.Matrix4[] = [];
   private dirty = false;
+  private readonly blend?: T.InstancedBufferAttribute;
+
+  constructor(geometry: T.BufferGeometry, material: T.Material, capacity: number, blended = false) {
+    super(geometry, material, capacity);
+    if (!blended) return;
+    this.blend = new T.InstancedBufferAttribute(new Float32Array(capacity * 2), 2).setUsage(T.DynamicDrawUsage);
+    geometry.setAttribute('blend', this.blend);
+  }
+
+  /** Where a tree swaps between model and card, and its cell in the sheet.
+   * For a rock the cell is one when it stands on the piste. */
+  setBlend(index: number, changeAt: number, cell: number) {
+    this.blend?.setXY(index, changeAt, cell);
+  }
 
   // A view change need not change which instances are on screen. The
   // high-detail model matrices are immutable, unlike the rotating cards.
-  appendStatic(matrix: T.Matrix4) {
+  appendStatic(matrix: T.Matrix4, changeAt: number, cell: number) {
     const index = this.count++;
     if (this.matrices[index] === matrix) return;
     this.matrices[index] = matrix;
     this.setMatrixAt(index, matrix);
+    this.setBlend(index, changeAt, cell);
     this.dirty = true;
   }
 
@@ -49,23 +67,28 @@ class ForestBatch extends T.InstancedMesh {
     this.instanceMatrix.clearUpdateRanges();
     this.instanceMatrix.addUpdateRange(0, this.count * 16);
     this.instanceMatrix.needsUpdate = true;
+    if (!this.blend) return;
+    this.blend.clearUpdateRanges();
+    this.blend.addUpdateRange(0, this.count * 2);
+    this.blend.needsUpdate = true;
   }
 }
 
+/** Soft contact shade in the colour that the snow has out of the sun. */
 function shadeMap() {
   const size = 64;
-  const source = document.createElement('canvas');
-  source.width = source.height = size;
-  const c = source.getContext('2d')!;
-  const falloff = c.createRadialGradient(32, 32, 0, 32, 32, 32);
-  falloff.addColorStop(0, 'rgba(18,42,77,0.72)');
-  falloff.addColorStop(0.33, 'rgba(29,58,94,0.44)');
-  falloff.addColorStop(0.67, 'rgba(43,71,116,0.16)');
-  falloff.addColorStop(1, 'rgba(60,99,144,0)');
-  c.fillStyle = falloff;
-  c.fillRect(0, 0, size, size);
-  const map = new T.CanvasTexture(source);
+  const data = new Uint8Array(size * size * 4);
+  for (let j = 0, o = 0; j < size; j++) {
+    for (let i = 0; i < size; i++, o += 4) {
+      const r = Math.hypot(i - 31.5, j - 31.5) / 31.5;
+      const fall = Math.max(0, 1 - r);
+      data.set([58, 84, 126, 255 * (0.62 * fall * fall + 0.34 * Math.max(0, 1 - r * 2.7))], o);
+    }
+  }
+  const map = new T.DataTexture(data, size, size);
+  map.magFilter = map.minFilter = T.LinearFilter;
   map.colorSpace = T.SRGBColorSpace;
+  map.needsUpdate = true;
   return map;
 }
 
@@ -77,6 +100,7 @@ export class Forest {
   private readonly models: ForestBatch[] = [];
   private readonly decals: ForestBatch[] = [];
   private readonly contacts: ForestBatch;
+  private readonly cards?: ForestBatch;
   private readonly detailed: Item[] = [];
   private readonly cameraOnly: Item[] = [];
   private readonly cameraView = new T.Frustum();
@@ -91,28 +115,21 @@ export class Forest {
     height: (x: number, d: number) => number,
     center: (d: number) => number,
     hazards: readonly Hazard[],
-    length: number
+    length: number,
+    tier: Tier = 'high'
   ) {
     this.root.name = 'Alpine forest';
     this.finishAt = length - 1;
     const rng = randomSource(974121);
-    const atlas = forestAtlas();
-    // The glacier is above the tree line. Skip the software raster pass
-    // and the six pine batches unless the gameplay layout needs a tree.
+    // Looks draw from their own stream, so art never moves a tree.
+    const look = randomSource(55217);
+    // The glacier is above the tree line. Skip the painting, the software
+    // raster pass and the pine batches unless the layout needs a tree.
     const alpine = activeTrail.id === 'glacier';
     const trees =
-      alpine && !hazards.some((h) => h.kind === 'tree') ? [] : [spruce(237), spruce(9573), spruce(10021)];
-    const cards = trees.length ? treeCards(trees, atlas.image) : null;
-    const branch = new T.MeshLambertMaterial({
-      vertexColors: true,
-      side: T.DoubleSide,
-      map: atlas,
-      alphaTest: 0.34
-    });
-    const far = new T.MeshBasicMaterial({ map: cards, alphaTest: 0.3, side: T.DoubleSide });
-    const stone = new T.MeshLambertMaterial({ map: atlas, vertexColors: true });
-    const batch = (geometry: T.BufferGeometry, material: T.Material, count: number, shadow: boolean) => {
-      const mesh = new ForestBatch(geometry, material, count);
+      alpine && !hazards.some((h) => h.kind === 'tree') ? [] : SPECIES.map((species) => spruce(species, tier));
+    const batch = (geometry: T.BufferGeometry, material: T.Material, count: number, shadow: boolean, blended = false) => {
+      const mesh = new ForestBatch(geometry, material, count, blended);
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
       mesh.count = 0;
       mesh.castShadow = mesh.receiveShadow = shadow;
@@ -123,14 +140,25 @@ export class Forest {
       (shadow ? this.models : this.decals).push(mesh);
       return mesh;
     };
-    const pines = trees.map((tree) => batch(tree, branch, 128, true));
-    const distant = trees.map((_, index) => {
-      const g = new T.PlaneGeometry(0.5, 1).translate(0, 0.5, 0);
-      const uv = g.attributes.uv;
-      for (let i = 0; i < uv.count; i++) uv.setX(i, (uv.getX(i) + index) / trees.length);
-      return batch(g, far, 620, false);
-    });
-    const rocks = [4908, 3219, 937].map((seed) => batch(granite(seed), stone, 210, true));
+    let pines: ForestBatch[] = [];
+    if (trees.length) {
+      const atlas = mipChain(paintForest(), ATLAS_COLUMNS, ATLAS_ROWS, 6);
+      const sheets = treeCards(trees, atlas);
+      const smooth = tier !== 'low';
+      const branch = treeMaterial({ color: sheetTexture(atlas, 'color'), detail: sheetTexture(atlas, 'detail') }, 0, smooth);
+      const far = treeMaterial({ color: sheetTexture(sheets, 'color'), detail: sheetTexture(sheets, 'detail') }, trees.length * CARD_VIEWS, smooth);
+      const shade = treeShadowMaterial();
+      pines = trees.map((tree) => {
+        const mesh = batch(tree, branch, 128, true, true);
+        mesh.customDepthMaterial = shade;
+        return mesh;
+      });
+      // One draw covers every distant tree. The cell picks its picture. A
+      // replay on Timber looks both ways and shows about 1500 of them.
+      this.cards = batch(new T.PlaneGeometry(CARD_ASPECT, 1).translate(0, 0.5, 0), far, 1860, false, true);
+    }
+    const stone = rockMaterial(graniteTexture());
+    const rocks = [4908, 3219, 937].map((seed) => batch(granite(seed, tier), stone, 210, true, true));
     this.contacts = batch(
       new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
       new T.MeshBasicMaterial({
@@ -147,22 +175,32 @@ export class Forest {
     const plant = (x: number, d: number, tree: boolean, scale: number, hazard: boolean) => {
       const y = height(x, d);
       const lateral = Math.abs(x - center(d));
-      const r = Math.floor(rng() * 3),
-        angle = rng() * Math.PI * 2;
+      const r = Math.floor(rng() * 3);
+      let angle = rng() * Math.PI * 2;
       const width = tree ? scale * (0.88 + rng() * 0.32) : scale;
+      const changeAt = hazard ? 74 : lateral < 30 ? 48 : lateral < 38 ? 41 : -Infinity;
+      // Obstacles are always one of the two full spruces: a slender or a
+      // broken tree would understate how much room to leave.
+      const roll = look(),
+        view = Math.floor(look() * CARD_VIEWS);
+      const kind = hazard ? r % 2 : roll < 0.4 ? 0 : roll < 0.76 ? 1 : roll < 0.94 ? 2 : 3;
+      if (tree) {
+        // Turn the model so that, where it takes over from its card, the
+        // rider sees it from the side that the card shows.
+        const reach = Number.isFinite(changeAt) ? changeAt - 3 : 60;
+        angle = view * CARD_ANGLE + Math.atan2(center(d - reach) - x, reach);
+      }
       const matrix = new T.Matrix4().makeRotationY(angle);
       matrix.scale(new T.Vector3(width, scale, width)).setPosition(x, y, -d);
       const item: Item = {
         d,
         width,
         matrix,
-        detail: tree ? pines[r] : rocks[r],
-        changeAt: hazard ? 74 : lateral < 30 ? 48 : lateral < 38 ? 41 : -Infinity
+        detail: tree ? pines[kind] : rocks[r],
+        changeAt,
+        cell: tree ? kind * CARD_VIEWS + view : Number(hazard)
       };
-      if (tree) {
-        item.far = distant[r];
-        item.card = new T.Matrix4().makeScale(width, scale, width).setPosition(x, y - 0.08, -d);
-      }
+      if (tree) item.card = new T.Matrix4().makeScale(width, scale, width).setPosition(x, y, -d);
       if (lateral < 36) {
         // Project the ambient footprint onto the tangent of the actual snow.
         const size = tree ? scale * 0.4 : scale * 3.5;
@@ -213,7 +251,9 @@ export class Forest {
           const rock = alpine || rng() < (glacier ? 0.48 : 0.082);
           const density = (deep ? 0.98 : glacier ? 0.23 : 0.63) + thicket * 0.44;
           if (rng() > density || (rock && u > 54) || inClearing(center(v) + sign * u, v)) continue;
-          const size = rock ? 0.92 + rng() * 2.95 : (6.5 + rng() * 8.7) * (deep ? 1.06 : 0.97);
+          let size = rock ? 0.92 + rng() * 2.95 : (6.5 + rng() * 8.7) * (deep ? 1.06 : 0.97);
+          // Young trees fill the gaps between the grown ones.
+          if (!rock && look() < 0.1) size *= 0.34 + 0.2 * look();
           plant(center(v) + sign * u, v, !rock, size, false);
         }
       }
@@ -224,6 +264,7 @@ export class Forest {
 
   update(d: number, riderX?: number, replay = false, camera?: T.Camera, light?: T.DirectionalLight): void {
     const at = Math.floor(d);
+    forestUniforms.riderDepth.value = d;
 
     // The replay and finish camera orbits uphill, so restore a backdrop behind the line.
     const orbit = replay || at >= this.finishAt;
@@ -247,14 +288,14 @@ export class Forest {
     for (let i = 0; i < this.detailed.length; i++) {
       const item = this.detailed[i];
       // Off-screen objects can still cast a visible shadow onto the snow.
-      if (!shadow || shadow.intersectsBox(this.bounds[i])) item.detail.appendStatic(item.matrix);
+      if (!shadow || shadow.intersectsBox(this.bounds[i])) item.detail.appendStatic(item.matrix, item.changeAt, item.cell);
       else if (!camera || this.cameraView.intersectsBox(this.bounds[i])) this.cameraOnly.push(item);
     }
     for (const mesh of this.models) {
       mesh.casterCount = mesh.count;
       mesh.castShadow = !!mesh.casterCount;
     }
-    for (const item of this.cameraOnly) item.detail.appendStatic(item.matrix);
+    for (const item of this.cameraOnly) item.detail.appendStatic(item.matrix, item.changeAt, item.cell);
     for (const mesh of this.models) mesh.upload();
   }
 
@@ -279,7 +320,10 @@ export class Forest {
         Math.abs(item.matrix.elements[12] - riderX) < 3.6
       )
         continue;
-      if (item.far && item.card && Math.abs(ahead) > item.changeAt) {
+      const away = Math.abs(ahead);
+      // Both forms are drawn while they dissolve into each other. The extra
+      // metre covers the rider's progress until the window next moves.
+      if (item.card && this.cards && away > item.changeAt - BLEND - 1) {
         // Face each distant tree toward the rider even when the replay
         // camera swings around and looks back up the mountain.
         const e = item.card.elements;
@@ -289,14 +333,16 @@ export class Forest {
         e[2] = (-item.width * dx) / dist;
         e[8] = dx / dist;
         e[10] = ahead / dist;
-        item.far.setMatrixAt(item.far.count++, item.card);
-      } else if (item.far || Math.abs(ahead) <= 166) {
+        this.cards.setMatrixAt(this.cards.count, item.card);
+        this.cards.setBlend(this.cards.count++, item.changeAt, item.cell);
+      }
+      if (away <= (item.card ? item.changeAt + 1 : 166)) {
         // Recycle one world-space box per active model across the whole trail.
         const box = (this.bounds[this.detailed.length] ??= new T.Box3());
         box.copy(item.detail.geometry.boundingBox!).applyMatrix4(item.matrix);
         this.detailed.push(item);
       }
-      if (Math.abs(ahead) < 66 && item.contact) this.contacts.setMatrixAt(this.contacts.count++, item.contact);
+      if (away < 66 && item.contact) this.contacts.setMatrixAt(this.contacts.count++, item.contact);
     }
     for (const mesh of this.decals) mesh.upload(true);
   }
