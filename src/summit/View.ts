@@ -62,7 +62,7 @@ export class View {
     this.scene.environmentIntensity = 0.55;
     this.scene.background = FOG_COLOR.clone();
     this.scene.fog = new T.Fog(FOG_COLOR, FOG_NEAR, FOG_FAR);
-    this.forest = new Forest(height, center, run.hazards, LENGTH);
+    this.forest = new Forest(height, center, run.hazards, LENGTH, this.tier);
     this.scene.add(
       this.horizon.root,
       this.snow.root,
